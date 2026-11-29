@@ -67,29 +67,11 @@
 </Description>
 		<Weight>0</Weight>
 	</Node>	
-	
-	
-	
-	
-	
-	<Node>
-		<Name localize="yes">Installed Tutorials</Name>
-		<GUID>{960e4b02-25cf-11dd-bd0b-0800200c9a66}</GUID>
-		<ParentGUID>{960e4b08-25cf-11dd-bd0b-0800200c9a66}</ParentGUID>
-		<Column>2</Column>
-		<Handler>Web</Handler>
-		<Relative>True</Relative>
-		<URL localize="yes">manuals\FRC_Programming_Guide\index.html</URL>
-		<Description localize="yes">Displays the LabVIEW Robotics Programming Guide for FIRST Robotics Competition.  Use this manual to set up hardware and software for FIRST Robotics Competition (FRC) and to develop LabVIEW programs that control the robot.
-</Description>
-		<Weight>0</Weight>
-	</Node>
-	
 
 
 
 	<Node>
-		<Name localize="yes">Online Tutorials</Name>
+		<Name localize="yes">Tutorials</Name>
 		<GUID>{960e4b04-25cf-11dd-bd0b-0800200c9a66}</GUID>
 		<ParentGUID>{960e4b02-25cf-11dd-bd0b-0800200c9a66}</ParentGUID>
 		<Column>2</Column>
@@ -117,17 +99,6 @@
 		<Column>2</Column>
 		<Handler>Example</Handler>
 		<Description localize="yes">Launch NI Example Finder to discover example VIs and projects.</Description>
-		<Weight>0</Weight>
-	</Node>
-
-	<Node>
-		<Name localize="yes">Online FRC Examples</Name>
-		<GUID>{D6CA9756-8574-41E4-BBD3-E46F5D6676EB}</GUID>
-		<ParentGUID>{960e4b08-25cf-11dd-bd0b-0800200c9a66}</ParentGUID>
-		<Column>2</Column>
-		<Handler>Web</Handler>
-		<URL localize="yes">http://ni.com/r/lvfrcexamples</URL>
-		<Description localize="yes">Find examples on the web at ni.com.</Description>
 		<Weight>0</Weight>
 	</Node>
 
