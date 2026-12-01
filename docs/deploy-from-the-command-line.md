@@ -285,8 +285,19 @@ To deploy with a key of your own:
 Each developer can use a key of their own this way; the robot accepts any key added to it. For one
 command, the script also takes `--key <file>`, or the `SYSTEMCORE_DEPLOY_KEY` environment variable.
 
-Your own key doesn't lock others out yet: robots keep accepting the team key as well, and the tools
-can't remove it from a robot yet.
+5. **Lock the robot to your keys,** once everyone who deploys from a computer has a key added:
+
+   ```sh
+   ssh -t systemcore@<robot> sudo lvdeploy remove-team-key
+   ```
+
+   The robot then stops accepting the shared team key, also after its software is updated. Deploys
+   from the robot's own LabVIEW keep working. Anyone still using the team key gets
+   `accepts neither the team key nor your SSH keys`, and needs a key added.
+   `sudo lvdeploy allow-team-key` accepts the team key again.
+
+To stop accepting a key, `sudo lvdeploy remove-key <name>`, with the name `lvdeploy list-keys`
+shows (or the key's comment). While the team key is off, the robot keeps at least one added key.
 
 If the robot's OS is reinstalled, its host key changes, and SSH refuses to connect. If you expect
 that, run `systemcore-deploy setup-remote --trust-new-hostkey`, which forgets the old key.

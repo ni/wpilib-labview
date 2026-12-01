@@ -242,6 +242,8 @@ robot_fail() {
         tool "HOSTKEY_CHANGED $HOST $fp"
         fail HOSTKEY_CHANGED "$HOST has a new SSH host key ($fp), e.g. after an OS reinstall; if that's expected, rerun with --trust-new-hostkey"
     elif grep -q "Permission denied" "$1"; then
+        [ -n "$KEY" ] ||
+            fail AUTH_FAILED "$HOST accepts neither the team key nor your SSH keys (it may be locked to its team's own keys with lvdeploy remove-team-key); add a key of yours on the robot (sudo lvdeploy add-key < key.pub) and set it as [auth] key in systemcore.local.ini"
         fail AUTH_FAILED "$HOST doesn't accept this SSH key; on the robot run: sudo lvdeploy add-key < key.pub"
     elif grep -qiE "could not resolve|timed out|connection refused|no route to host|network is unreachable" "$1"; then
         fail UNREACHABLE "can't reach $HOST"
