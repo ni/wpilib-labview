@@ -17,6 +17,10 @@
 #   systemcore-deploy init     [options]                    set up git for a new project
 #   systemcore-deploy clone    [options] DIR                clone a robot's deploy into DIR (--target
 #                                                           is needed except on the robot itself)
+#   systemcore-deploy setup-remote [options] [NAME]         make the robot a git remote (default
+#                                                           name robot): git push NAME deploys, git
+#                                                           fetch NAME gets NAME/deploy (init and
+#                                                           clone do this too)
 #   systemcore-deploy info     [options]                    show the project root, entry VI and target
 #   systemcore-deploy env                                   show whether this runs on a robot
 #   systemcore-deploy use-image-addons                      on a robot: use the robot image's add-ons
@@ -997,6 +1001,7 @@ cmd_init() {
         say "Committed: $(git log -1 --format='%h %s')"
     fi
     remember_copy
+    remote_after_setup
     tool "RESULT OK"
 }
 
@@ -1070,6 +1075,101 @@ cmd_clone() {
         say "This version has no LabVIEW project (.lvproj), so there's nothing to open; check out a version that has one."
     report_open
     tool "CLONED $(native_path "$ROOT")"
+    remote_after_setup
+    tool "RESULT OK"
+}
+
+# setup_remote NAME [auto]: make the robot ($HOST and $URL from setup_ssh) a git remote of this
+# repository, for working with plain git: git push NAME deploys HEAD (the robot checks and runs it as
+# for deploy; no add-ons), and git fetch NAME gets the robot's deploy as NAME/deploy and its log as
+# NAME/log. Only those two: refs/systemcore/* also holds every deploy's add-on snapshot. The fetch
+# refspecs are globs, because a new robot has neither ref yet and a missing exact ref fails the whole
+# fetch. With "auto" (init and clone), a remote NAME that isn't a robot's is left alone.
+#
+# SSH: core.sshCommand applies to every remote, so it points ssh at a config file in the git
+# directory whose settings (the key, trusting a new robot's host key) apply to the robot's host only,
+# and which then reads the user's and the system's ssh configuration, as ssh would without -F. The
+# team key is copied next to it, readable only by the user, since ssh refuses a private key that
+# others can read.
+setup_remote() {
+    name=$1
+    git check-ref-format "refs/remotes/$name/deploy" || fail USAGE "$name isn't a valid remote name"
+    if old_url=$(git remote get-url "$name" 2> /dev/null); then
+        case $old_url in
+            lvdeploy@*:robot.git) ;;
+            *)
+                if [ "${2:-}" = auto ]; then
+                    say "The git remote $name isn't a robot ($old_url); not changing it"
+                    return 1
+                fi
+                ;;
+        esac
+        git remote set-url "$name" "$URL"
+    else
+        git remote add "$name" "$URL"
+    fi || fail GIT "can't set up the git remote $name"
+    git config --replace-all "remote.$name.fetch" "+refs/systemcore/deplo*:refs/remotes/$name/deplo*" &&
+        git config --add "remote.$name.fetch" "+refs/systemcore/lo*:refs/remotes/$name/lo*" &&
+        git config "remote.$name.push" "HEAD:$DEPLOY_REF" &&
+        git config "remote.$name.tagOpt" --no-tags || fail GIT "can't set up the git remote $name"
+
+    git_dir=$(git rev-parse --absolute-git-dir) || fail GIT "can't find the git directory"
+    ssh_config=$git_dir/systemcore-ssh-config
+    case $ssh_config in *\'* | *\"*) fail GIT "can't set up ssh for a repository whose path has quotes" ;; esac
+    key=$KEY
+    if [ -z "$key" ] && [ -f "$SCRIPT_DIR/team-key/id_ed25519" ]; then
+        key=$git_dir/systemcore-team-key
+        cp "$SCRIPT_DIR/team-key/id_ed25519" "$key" && chmod 600 "$key" ||
+            fail KEY_NOT_FOUND "can't copy the team key next to $PROG"
+    else
+        rm -f "$git_dir/systemcore-team-key"
+    fi
+    # lvdeploy has no password, so a key the robot doesn't accept must fail rather than prompt for one
+    {
+        say "# Written by systemcore-deploy setup-remote: SSH settings for the robot, used by git through"
+        say "# core.sshCommand. Run setup-remote again instead of editing this file."
+        say "Host $connect"
+        [ -z "$key" ] || say "    IdentityFile \"$key\""
+        say "    PreferredAuthentications publickey"
+        say "    StrictHostKeyChecking accept-new"
+        say "    ConnectTimeout 10"
+        say "Host *"
+        say "    Include ~/.ssh/config"
+        say "    Include /etc/ssh/ssh_config"
+    } > "$ssh_config" || fail GIT "can't write $ssh_config"
+    want="ssh -F '$ssh_config'"
+    current=$(git config core.sshCommand)
+    if [ -n "$current" ] && [ "$current" != "$want" ]; then
+        say "Not changing core.sshCommand, which is already set: $current"
+        say "  The robot's SSH settings are in $ssh_config (ssh -F)"
+    else
+        git config core.sshCommand "$want" || fail GIT "can't set core.sshCommand"
+    fi
+    tool "REMOTE $name $URL"
+}
+
+# init and clone: the robot becomes the git remote "robot", when the project names one
+remote_after_setup() {
+    t=${TARGET:-$(ini_get systemcore.local.ini robot target)}
+    t=${t:-$(ini_get systemcore.ini robot target)}
+    [ -n "$t" ] || return 0
+    [ -n "${URL:-}" ] || load_target
+    setup_remote robot auto || return 0
+    say "The robot is the git remote robot: git push robot deploys, git fetch robot gets its deploy (robot/deploy)"
+}
+
+cmd_setup_remote() {
+    find_root
+    require_repo
+    load_target
+    name=${ARG:-robot}
+    setup_remote "$name"
+    say "$HOST is the git remote $name ($URL). From now on:"
+    say "  git push $name                 deploy this branch's commit (HEAD); the robot checks and runs it"
+    say "  git fetch $name                get what the robot runs, as $name/deploy"
+    say "  git merge $name/deploy         take its changes (when someone else deployed, or it was edited there)"
+    say "  git push --force-with-lease $name   deploy in place of a version the robot runs that you don't have"
+    say "Add-ons only go with $PROG deploy --addon DIR, or LabVIEW's Deploy."
     tool "RESULT OK"
 }
 
@@ -1121,6 +1221,7 @@ case $CMD in
     fetch) cmd_fetch ;;
     init) cmd_init ;;
     clone) cmd_clone ;;
+    setup-remote) cmd_setup_remote ;;
     info) cmd_info ;;
     env) cmd_env ;;
     use-image-addons) cmd_use_image_addons ;;
