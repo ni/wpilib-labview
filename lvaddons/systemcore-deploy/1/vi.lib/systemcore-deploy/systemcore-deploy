@@ -37,7 +37,8 @@
 #   --resolve WHICH       when the robot runs a deploy this project doesn't contain (deploy, fetch):
 #                           robot  replace this project with the robot's deploy (a backup ref is kept)
 #                           mine   deploy this project in place of the robot's (deploy only)
-#                           merge  merge the robot's deploy into this project (then deploy it)
+#                           merge  combine with the robot's deploy (then deploy it): rebase this
+#                                  project's commits onto it when they're all local-only, else merge
 #   --force               the same as --resolve mine
 #   --trust-new-hostkey   accept a changed robot SSH host key (after an OS reinstall)
 #   --robot-project ROOT  the robot project to show (history; "all" for every project) or copy
@@ -582,9 +583,24 @@ robot_has() {
     return 1
 }
 
-# merge_robot ROBOT: merge the robot's deploy into this branch, or change nothing
+# merge_robot ROBOT: combine the robot's deploy with this branch, or change nothing. When every
+# commit of this branch that the robot lacks exists only here (on no remote, the robot's deploy
+# history included) and none is a merge, they're rebased onto the robot's deploy: the history stays
+# linear, and the deploy is a fast-forward. Commits that are shared somewhere are merged instead, since
+# rebasing would rewrite them. Rebasing replays commit by commit, so it can stop on a file that a
+# merge combines (one of these commits changed it and a later one changed it back); then this merges.
 merge_robot() {
     short=$(git log -1 --format=%h "$1")
+    ahead=$(git rev-list --count "$1..HEAD")
+    if [ "$ahead" -gt 0 ] && [ "$(git rev-list --count HEAD --not "$1" --remotes)" = "$ahead" ] &&
+        [ "$(git rev-list --count --min-parents=2 "$1..HEAD")" = 0 ]; then
+        if git rebase -q "$1" > "$TMP/rebase.out" 2>&1; then
+            report_open
+            say "Put this project's $ahead commit(s) on top of the robot's deploy $short: $(git log -1 --format='%h %s')"
+            return 0
+        fi
+        git rebase --abort 2> /dev/null
+    fi
     if ! git merge -q --no-edit -m "Merge the robot's deploy $short" "$1" > "$TMP/merge.out" 2>&1; then
         git -c core.quotepath=off diff --name-only --diff-filter=U > "$TMP/conflicts"
         git merge --abort 2> /dev/null || git reset -q --hard HEAD
