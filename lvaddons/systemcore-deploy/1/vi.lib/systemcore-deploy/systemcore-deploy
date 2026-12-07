@@ -23,6 +23,9 @@
 #                                                           clone do this too)
 #   systemcore-deploy info     [options]                    show the project root, entry VI and target
 #   systemcore-deploy env                                   show whether this runs on a robot
+#   systemcore-deploy find-copies [DIR]                     record the project copies under DIR
+#                                                           (default: here) as the copies Deploy
+#                                                           History opens, the newest per project
 #   systemcore-deploy use-image-addons                      on a robot: use the robot image's add-ons
 #                                                           instead of the deployed ones (then restart
 #                                                           LabVIEW; the program waits for a deploy)
@@ -309,9 +312,12 @@ load_projects() {
 project_root() { git rev-list --first-parent --max-parents=0 "$1" 2> /dev/null | head -n 1; }
 
 # Each project's most recently used local copy, per user ("root<TAB>folder" lines), so Deploy History
-# can show where another project's copy is and open it. Every command run in a copy updates it.
+# can show where another project's copy is and open it. Every command run in a copy updates it, and
+# find-copies adds the copies found under a folder. It's under $HOME, not $XDG_CONFIG_HOME: the
+# robot's LabVIEW container points that at /tmp for its desktop apps, which lost the list whenever
+# the container was recreated.
 COPIES=
-[ -z "${XDG_CONFIG_HOME:-}${HOME:-}" ] || COPIES=${XDG_CONFIG_HOME:-$HOME/.config}/systemcore-deploy/copies
+[ -z "${HOME:-}" ] || COPIES=$HOME/.config/systemcore-deploy/copies
 remember_copy() {
     [ -n "$COPIES" ] || return 0
     r=$(project_root HEAD)
@@ -1261,7 +1267,63 @@ cmd_restart_deployment(){
 
     say "Robot service restarted"
     tool "RESULT OK"
-    
+}
+
+# Add the project copies under a folder (default: the current directory) to the copies list. A
+# copy is a git repository with systemcore.ini at its top. For each project, the most recently
+# used (newest git index) of its copies found there and the one already listed is recorded.
+cmd_find_copies() {
+    [ -n "$COPIES" ] || fail NO_HOME "HOME isn't set, so there's no copies list to update"
+    dir=$(normpath "${ARG:-.}")
+    [ -d "$dir" ] || fail NO_SUCH_DIR "folder not found: $dir"
+    dir=$(cd "$dir" && pwd)
+    tab=$(printf '\t')
+    # candidate ROOT FOLDER: print "root<TAB>folder<TAB>index" when FOLDER is a copy of project ROOT
+    # (any project, when ROOT is empty)
+    candidate() {
+        [ -d "$2" ] && [ -z "$(git -C "$2" rev-parse --show-prefix 2> /dev/null)" ] &&
+            g=$(git -C "$2" rev-parse --absolute-git-dir 2> /dev/null) || return 0
+        r=$(git -C "$2" rev-list --first-parent --max-parents=0 HEAD 2> /dev/null | head -n 1)
+        [ -n "$r" ] && { [ -z "$1" ] || [ "$1" = "$r" ]; } || return 0
+        printf '%s\t%s\t%s\n' "$r" "$2" "$g/index"
+    }
+    find "$dir" -maxdepth 5 -name .git -prune -o -name systemcore.ini -type f -print 2> /dev/null |
+        while IFS= read -r ini; do candidate "" "$(dirname "$ini")"; done > "$TMP/found"
+    cut -f1 "$TMP/found" | sort -u > "$TMP/roots"
+    # The listed copies that still are copies; for a project found here, its listed copy competes
+    : > "$TMP/listed"
+    if [ -f "$COPIES" ]; then
+        while IFS="$tab" read -r r d; do candidate "$r" "$d"; done < "$COPIES" > "$TMP/listed"
+    fi
+    cat "$TMP/listed" >> "$TMP/found"
+    : > "$TMP/chosen"
+    while IFS= read -r r; do
+        best=
+        bestf=
+        while IFS="$tab" read -r rr d f; do
+            [ "$rr" = "$r" ] || continue
+            if [ -z "$best" ] || [ "$f" -nt "$bestf" ]; then
+                best=$d
+                bestf=$f
+            fi
+        done < "$TMP/found"
+        printf '%s\t%s\n' "$r" "$best" >> "$TMP/chosen"
+    done < "$TMP/roots"
+    if [ ! -s "$TMP/chosen" ]; then
+        say "No project copies found under $(native_path "$dir")"
+        tool "RESULT OK"
+        exit 0
+    fi
+    # Rewritten from the listed copies that still are copies, so entries for deleted folders go
+    { awk -F'\t' 'NR == FNR { c[$1]; next } !($1 in c) { print $1 "\t" $2 }' "$TMP/chosen" "$TMP/listed"
+        cat "$TMP/chosen"; } > "$TMP/copies"
+    mkdir -p "$(dirname "$COPIES")" && cp "$TMP/copies" "$COPIES" || fail WRITE "can't write $COPIES"
+    while IFS="$tab" read -r r d; do
+        say "$(printf '%.12s' "$r")  $(native_path "$d")"
+        tool "KNOWN_COPY $r$tab$(native_path "$d")"
+    done < "$TMP/chosen"
+    say "Recorded in $(native_path "$COPIES")"
+    tool "RESULT OK"
 }
 
 # Switch the robot to its image's add-ons (docs/DEPLOYMENT.md, "Switching to the robot image's
@@ -1313,6 +1375,7 @@ case $CMD in
     stop) cmd_stop_deployment ;;
     start) cmd_start_deployment ;;
     restart) cmd_restart_deployment ;;
+    find-copies) cmd_find_copies ;;
     use-image-addons) cmd_use_image_addons ;;
     projects) cmd_projects ;;
     delete-project) cmd_delete_project ;;
