@@ -3,4 +3,7 @@ Deploy History.vi
 Fetch Robot Changes.vi
 Open Deployed Project.vi
 -
+Deployed Project Status
+-
 Use the Robot Image's Add-ons.vi
+

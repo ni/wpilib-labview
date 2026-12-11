@@ -302,6 +302,25 @@ shows (or the key's comment). While the team key is off, the robot keeps at leas
 If the robot's OS is reinstalled, its host key changes, and SSH refuses to connect. If you expect
 that, run `systemcore-deploy setup-remote --trust-new-hostkey`, which forgets the old key.
 
+## Stop, start, and restart a deployment
+
+You can stop, start, or restart the currently running deployment directly from the command line using SSH:
+
+```sh
+ssh lvdeploy@<robot> stop
+```
+```sh
+ssh lvdeploy@<robot> start
+```
+```sh
+ssh lvdeploy@<robot> restart
+```
+- **stop** stops the currently running deployment.
+- **start** starts the deployed program.
+- **restart** stops and starts the deployed program again.
+
+These commands control the program already deployed to the robot; they do not upload or change project files.
+
 ## Exit codes of the script
 
 | Code | Meaning |

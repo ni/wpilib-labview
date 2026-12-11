@@ -26,6 +26,9 @@
 #   systemcore-deploy use-image-addons                      on a robot: use the robot image's add-ons
 #                                                           instead of the deployed ones (then restart
 #                                                           LabVIEW; the program waits for a deploy)
+#   systemcore-deploy stop_deployment                       stops the robot deployment service
+#   systemcore-deploy start_deployment                      starts the robot deployment service
+#   systemcore-deploy restart_deployment                    restarts the robot deployment service
 #
 # Options:
 #   --project DIR         project folder (or its .lvproj); default: the current directory
@@ -727,30 +730,23 @@ cmd_history() {
         # history.jsonl logs every deploy, oldest first. List each version (project and add-on
         # commits) once, at its first deploy: a redeploy moves CURRENT back to it rather than adding
         # a row. The row redeploys through the newest entry of the version, whose refs are pruned last.
-        # Rejected or failed attempts never ran, so they get their own rows, but retrying the same
-        # version with the same result (a redeploy of a broken entry) only moves its row to the
-        # newest attempt. With a shown project, only its entries are listed; CURRENT still names
-        # what the robot runs.
+        # Rejected or failed attempts never ran, so each keeps its own row. With a shown project,
+        # only its entries are listed; CURRENT still names what the robot runs.
         NF {
             n++
             id[n] = field($0, "id"); res[n] = field($0, "result"); tm[n] = field($0, "time")
             who[n] = field($0, "author"); subj[n] = field($0, "subject"); proj[n] = field($0, "project")
             other[n] = shown != "" && field($0, "project_root") != shown
-            key = field($0, "project") " " field($0, "addons")
             if (res[n] == "ok" || res[n] == "warning") {
+                key = field($0, "project") " " field($0, "addons")
                 if (key in first) shown_row[n] = 0
                 else { first[key] = n; shown_row[n] = 1 }
                 newest[key] = id[n]; keyof[n] = key; current = key
-            } else {
-                shown_row[n] = 1
-                failkey[n] = res[n] " " key
-                lastfail[failkey[n]] = n
-            }
+            } else shown_row[n] = 1
         }
         END {
             for (i = 1; i <= n; i++) {
                 if (!shown_row[i] || other[i]) continue
-                if ((i in failkey) && lastfail[failkey[i]] != i) continue
                 printf "%s\t%s\t%s\t%s\t%s\t%s\n", (i in keyof) ? newest[keyof[i]] : id[i],
                        res[i], tm[i], who[i], subj[i], proj[i]
             }
@@ -1203,6 +1199,63 @@ cmd_env() {
     tool "RESULT OK"
 }
 
+cmd_stop_deployment(){
+    if on_robot; then
+        say "Stopping robot service locally..."
+        ssh lvdeploy@localhost stop ||
+            fail STOP_FAILED "failed to stop robot service"
+    else
+        robot_target
+
+        say "Stopping robot service on $HOST..."
+
+        eval "$ssh_cmd \"lvdeploy@$HOST\" \"stop\"" ||
+            fail STOP_FAILED "failed to stop robot service on $HOST"
+    fi
+
+    say "Robot service stopped"
+    tool "RESULT OK"
+    
+}
+
+cmd_start_deployment(){
+    if on_robot; then
+        say "Starting robot service locally..."
+        ssh lvdeploy@localhost start ||
+            fail START_FAILED "failed to start robot service"
+    else
+        robot_target
+
+        say "Starting robot service on $HOST..."
+
+        eval "$ssh_cmd \"lvdeploy@$HOST\" \"start\"" ||
+            fail START_FAILED "failed to start robot service on $HOST"
+    fi
+
+    say "Robot service started"
+    tool "RESULT OK"
+    
+}
+
+cmd_restart_deployment(){
+    if on_robot; then
+        say "Restarting robot service locally..."
+        ssh lvdeploy@localhost restart ||
+            fail RESTART_FAILED "failed to restart robot service"
+    else
+        robot_target
+
+        say "Restarting robot service on $HOST..."
+
+        eval "$ssh_cmd \"lvdeploy@$HOST\" \"restart\"" ||
+            fail RESTART_FAILED "failed to restart robot service on $HOST"
+    fi
+
+    say "Robot service restarted"
+    tool "RESULT OK"
+    
+}
+
 # Switch the robot to its image's add-ons (docs/DEPLOYMENT.md, "Switching to the robot image's
 # add-ons"): delete refs/systemcore/addons. The robot's pre-receive hook moves the deployed copies of
 # the image's add-ons aside and keeps the robot program stopped until the next deploy. Robot only:
@@ -1249,6 +1302,9 @@ case $CMD in
     setup-remote) cmd_setup_remote ;;
     info) cmd_info ;;
     env) cmd_env ;;
+    stop) cmd_stop_deployment ;;
+    start) cmd_start_deployment ;;
+    restart) cmd_restart_deployment ;;
     use-image-addons) cmd_use_image_addons ;;
     projects) cmd_projects ;;
     delete-project) cmd_delete_project ;;
