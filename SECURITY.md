@@ -35,4 +35,6 @@ that lets a team deploy to a new robot without any setup. It is not a secret and
 protection: anyone with network access to a robot that still trusts it can deploy to that robot.
 
 A team secures its robots by installing a key generated for the team and removing the bootstrap
-key from them. Please don't report this key as a leaked credential.
+key from them: `sudo lvdeploy add-key`, then `sudo lvdeploy remove-team-key`, on each robot (see
+[SSH keys](docs/deploy-from-the-command-line.md#ssh-keys)). Please don't report this key as a
+leaked credential.

@@ -6,7 +6,7 @@ LabVIEW APIs for WPILib and FRC vendor libraries on Systemcore, as LabVIEW add-o
 |---|---|
 | [`lvaddons/wpilib`](lvaddons/wpilib) | The LabVIEW WPILib: Systemcore (`MRC`) wrappers, NetworkTables, the WPI robot framework, palettes, and the FRC project templates |
 | [`lvaddons/REVlib`](lvaddons/REVlib) | LabVIEW wrappers for REV Robotics' REVLib (SPARK motor controllers) |
-| [`lvaddons/systemcore-deploy`](lvaddons/systemcore-deploy) | The development-machine side of deploying a LabVIEW project to a Systemcore robot with `git push`. The robot side is in [ni/systemcore-labview](https://github.com/ni/systemcore-labview). |
+| [`lvaddons/systemcore-deploy`](lvaddons/systemcore-deploy) | The development-machine side of deploying a LabVIEW project to a Systemcore robot with `git push`, from LabVIEW's Tools menu or [from the command line](docs/deploy-from-the-command-line.md). The robot side is in [ni/systemcore-labview](https://github.com/ni/systemcore-labview). |
 
 ## Installing
 

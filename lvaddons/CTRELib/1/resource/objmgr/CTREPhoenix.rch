@@ -1,0 +1,21 @@
+///// REVSpark Type Definition /////
+genericType: CTREPhoenix
+genericTypeName: CTREPhoenix
+control: CTREPhoenix.ctl
+objtype: Refnum
+sorted: no
+adapt: yes
+matchExact: strict
+menuSelect: yes
+setFunction: LV_CTREPhoenixSetAttribute
+getFunction: LV_CTREPhoenixGetAttribute
+library: libFRC_CTRELibLV.so
+termName: "CTREPhoenix Session"
+sourcePalette: "<vilib>:\CTRELibDriver\VIs\TalonFX_open.vi"
+cleanup: idle
+calling: C
+passAttributeError: none
+passMethodError: none
+hasActiveProp: no
+passEventRegError: none
+
