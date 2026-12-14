@@ -206,7 +206,12 @@ def review_file(c, lvkit, work, views):
             entry["result"] = "changed" if changes else "no differences found"
             status, problem = lvkit("diff", before, after, "--format", "html", "-o", page)
     if status not in (0, 3) or not page.is_file():
-        entry["result"], entry["problem"] = "failed", problem or f"lvkit exited with {status}"
+        problem = problem or f"lvkit exited with {status}"
+        if entry["result"] in ("changed", "no differences found"):
+            # lvkit compared the VIs but couldn't draw them (a global VI has no diagram to draw, for one)
+            entry["problem"] = f"lvkit couldn't draw it, so it has no view: {problem}"
+        else:
+            entry["result"], entry["problem"] = "failed", problem
         return entry
     entry["partial"] = status == 3
     entry["problem"] = problem if status == 3 else ""
