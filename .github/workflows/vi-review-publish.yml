@@ -63,7 +63,7 @@ jobs:
             echo "No open pull request is at $RUN_HEAD now; the run for its new commit reviews it" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          read -r head base_ref < <(gh api "repos/$REPO/pulls/$pr" --jq '.head.sha + " " + .base.ref')
+          read -r head base_ref base_sha < <(gh api "repos/$REPO/pulls/$pr" --jq '.head.sha + " " + .base.ref + " " + .base.sha')
           if [ "$EVENT" != workflow_dispatch ] && [ "$head" != "$RUN_HEAD" ]; then
             echo "#$pr has moved on from $RUN_HEAD; the run for its new commit reviews it" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -74,6 +74,10 @@ jobs:
             exit 1
           fi
           base="$(git merge-base "origin/$base_ref" "$head")"
+          if [ "$base" = "$head" ]; then
+            # Merged already: compare with the base it had
+            base="$(git merge-base "$base_sha" "$head")"
+          fi
           echo "Reviewing #$pr at $head against $base, where it branched from $base_ref" | tee -a "$GITHUB_STEP_SUMMARY"
           { echo "pr=$pr"; echo "head=$head"; echo "base=$base"; } >> "$GITHUB_OUTPUT"
 
