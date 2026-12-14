@@ -112,7 +112,7 @@ def add_shims(platform, lvaddons, require):
     if not libs:
         if require:
             sys.exit(f"no shim libraries in {shims.relative_to(ROOT)}; build them with scripts/build-shims.sh")
-        print(f"  warning: no shim libraries for {platform}; NetworkTables and REVlib VIs won't load")
+        print(f"  warning: no shim libraries for {platform}; the VIs that call them won't load")
         return
     for lib in libs:
         dest = lvaddons / lib.relative_to(shims)

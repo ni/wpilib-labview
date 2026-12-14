@@ -1,6 +1,7 @@
 # Builds the native shim libraries that the add-ons' VIs call:
 #   FRC_NetworkTablesLV  (wpilib add-on)  NetworkTables, MrcLib, and data log wrappers
 #   FRC_REVLibLV         (REVlib add-on)  SPARK configuration parameter wrappers
+#   FRC_CTRELibLV        (CTRELib add-on) Phoenix 6 attribute wrappers (not implemented yet)
 #
 # Configure with -DDEPS=build/deps/<platform>, filled by
 # `python scripts/fetch_natives.py --build-deps <platform>`; scripts/build-shims.sh does both.
@@ -89,3 +90,7 @@ elseif(NOT (MSVC AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64"))
   # compiles to stubs that return kNotImplemented
   message(FATAL_ERROR "REVLibDriver is missing from ${DEPS}/lib")
 endif()
+
+# Not implemented yet (every attribute returns mgNotSupported), so it links to nothing of CTRE's
+lv_shim(FRC_CTRELibLV FRC_CTRELibLV CTRELib
+        FRC_CTRELibLV/CTRECanPhoenuixPropertyWrappers.cpp)

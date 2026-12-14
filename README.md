@@ -51,12 +51,15 @@ gh attestation verify wpilib-labview-win-x64.zip --repo ni/wpilib-labview \
 
 The add-ons call two kinds of native libraries, neither of which is committed here:
 
-- **WPILib and REV libraries** (`wpiHal`, `ntcoreffi`, `MrcLib`, `REVLibDriver`, and others).
-  [`natives.json`](natives.json) pins each one by Maven coordinates, version, and sha256, and
+- **WPILib, REV and CTRE libraries** (`wpiHal`, `ntcoreffi`, `MrcLib`, `REVLibDriver`,
+  `CTRE_PhoenixTools`, and others). [`natives.json`](natives.json) pins each one by Maven
+  coordinates (or, for CTRE, Python wheel URL), version, and sha256, and
   [`scripts/fetch_natives.py`](scripts/fetch_natives.py) downloads the right ones into each
   add-on's `resource` folder.
-- **The shim libraries** `FRC_NetworkTablesLV` (wpilib) and `FRC_REVLibLV` (REVlib), which adapt
-  those libraries to LabVIEW. Their source is in [`src/`](src); see [Building](#building).
+- **The shim libraries** `FRC_NetworkTablesLV` (wpilib), `FRC_REVLibLV` (REVlib) and
+  `FRC_CTRELibLV` (CTRELib), which adapt those libraries to LabVIEW. Their source is in
+  [`src/`](src); see [Building](#building). `FRC_CTRELibLV` isn't implemented yet: every call
+  returns "not supported".
 
 Every download, including the headers and libraries the shims build against, is fetched over
 HTTPS with certificate verification and checked against its pinned sha256 before it's used; a
