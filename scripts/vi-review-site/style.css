@@ -56,13 +56,13 @@ td.n {
 }
 
 .failed td:nth-child(2),
-.problem,
-.health.now-broken {
+.problem {
   color: #cf222e;
 }
 
 .health {
-  font-weight: 600;
+  color: GrayText;
+  font-size: 0.9em;
 }
 
 details ul {

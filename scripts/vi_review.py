@@ -56,8 +56,12 @@ CHANGE_LINES = 200               # changes listed for one file; its view shows a
 SHA = re.compile(r"[0-9a-f]{40}")
 VIEW_ID = re.compile(r"[0-9a-f]{16}")
 SYMBOLS = {"added": "+", "removed": "-", "modified": "~"}
-HEALTHS = ("now broken", "still broken", "no longer broken")
-# lvkit puts each VI's health, as LabVIEW saved it, on its picture: the before one's first in a diff
+# What LabVIEW recorded about a VI when it last saved it. It checks again when it loads the VI, where its
+# subVIs and libraries may be different, so the review only reports these, never calls a VI broken.
+SAVED_STATE = {"bad_node": "a broken node", "bad_compile": "a compile error", "broken_poly": "a broken polymorphic VI",
+               "bad_subvi": "a broken subVI", "bad_subvi_link": "a missing subVI"}
+SAVED_NOTE = re.compile(r"(no longer )?saved with [a-zA-Z ,]+")
+# lvkit puts each VI's saved state on its picture: the before one's first in a diff
 HEALTH = re.compile(rb"data-lv-health='(\{[^']*\})'")
 
 # Appended to each lvkit page: tells the viewer page which change is selected (lvkit keeps its index in
@@ -150,19 +154,22 @@ def view_id(path):
     return hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
 
 
-def health(view, added):
-    """Whether lvkit's view shows the VI broken (as LabVIEW saved it) where it wasn't, still or no longer."""
-    broken = []
+def saved_state(view, added):
+    """A note on the errors LabVIEW recorded when it saved the VI, if any, and how they changed."""
+    states = []
     for m in HEALTH.finditer(view):
         try:
-            broken.append(bool(json.loads(m.group(1)).get("is_broken")))
+            flags = json.loads(m.group(1))
         except ValueError:
-            broken.append(False)
+            flags = {}
+        states.append([text for flag, text in SAVED_STATE.items() if flags.get(flag) is True])
     if added:
-        before, after = False, bool(broken) and broken[0]
+        before, after = [], (states or [[]])[0]
     else:
-        before, after = (broken + [False, False])[:2]
-    return "now broken" if after and not before else "still broken" if after else "no longer broken" if before else ""
+        before, after = (states + [[], []])[:2]
+    if after:
+        return f"saved with {', '.join(after)}" + (", as before" if after == before else "")
+    return f"no longer saved with {', '.join(before)}" if before else ""
 
 
 def new_entry(c, result, problem=""):
@@ -216,7 +223,7 @@ def review_file(c, lvkit, work, views):
     entry["partial"] = status == 3
     entry["problem"] = problem if status == 3 else ""
     view = page.read_bytes()
-    entry["health"] = health(view, c.change == "added")
+    entry["health"] = saved_state(view, c.change == "added")
     (views / f"{vid}.lvkit.gz").write_bytes(gzip.compress(view + TRACK_SELECTION, 9, mtime=0))
     entry["view"] = vid
     return entry
@@ -280,7 +287,7 @@ def checked(report, folder):
         changes = [[text(x, 500) for x in line[:4]] for line in f.get("changes", [])[:CHANGE_LINES]]
         files.append({"path": text(f["path"]), "old_path": text(f.get("old_path", "")), "change": text(f["change"]),
                       "view": view, "result": f["result"] if f["result"] in ORDER else "unknown",
-                      "health": f.get("health") if f.get("health") in HEALTHS else "",
+                      "health": f.get("health") if SAVED_NOTE.fullmatch(str(f.get("health"))) else "",
                       "partial": f.get("partial") is True,
                       "counts": counts, "changes": changes, "problem": text(f.get("problem", ""))})
     lvkit = str(report.get("lvkit", ""))
@@ -347,26 +354,26 @@ ORDER = {"changed": 0, "added": 1, "renamed": 1, "failed": 2, "no differences fo
 
 
 def sorted_files(files):
-    """Files that are now broken first, then by result."""
-    return sorted(files, key=lambda f: (f["health"] != "now broken", ORDER.get(f["result"], 6), f["path"].lower()))
+    return sorted(files, key=lambda f: (ORDER.get(f["result"], 6), f["path"].lower()))
 
 
 def summary(files):
-    """Counts of the files by result, in report order, and of the ones now broken."""
+    """Counts of the files by result, in report order."""
     counts = {}
-    for f in sorted(files, key=lambda f: ORDER.get(f["result"], 6)):
+    for f in sorted_files(files):
         counts[f["result"]] = counts.get(f["result"], 0) + 1
-    broken = sum(f["health"] == "now broken" for f in files)
-    return ", ".join([*(f"{n} {result}" for result, n in counts.items()), *([f"{broken} now broken"] if broken else [])])
+    return ", ".join(f"{n} {result}" for result, n in counts.items())
 
 
 def result_text(f):
-    return f"{f['result']}, {f['health']}" if f["health"] else f["result"]
+    return f"{f['result']}; {f['health']}" if f["health"] else f["result"]
 
 
 CAVEAT = ("lvkit reads VIs without LabVIEW, and it can miss changes: “no differences found” means lvkit "
           "found none, not that the file is the same (it doesn't see some data type changes, for one). "
-          "Open a VI in LabVIEW to be sure.")
+          "“Saved with a broken subVI” and the like are what LabVIEW recorded when it last saved a VI, "
+          "with the subVIs and libraries it had then; it checks again when it loads the VI, so they don't "
+          "mean the VI is broken. Open a VI in LabVIEW to be sure.")
 
 
 def report_page(report, repo, pr_info, newer):
@@ -394,8 +401,7 @@ def report_page(report, repo, pr_info, newer):
             listed = f"<details><summary>Changes</summary><ul>{items}{more}</ul></details>"
         counts = (f'<td class="n">{f["counts"]["diagram"]}</td><td class="n">{f["counts"]["panel"]}</td>'
                   f'<td class="n">{f["counts"]["vi"]}</td>' if f["result"] == "changed" else '<td colspan="3"></td>')
-        health_note = (f'<div class="health {esc(f["health"].replace(" ", "-"))}">{esc(f["health"])}</div>'
-                       if f["health"] else "")
+        health_note = f'<div class="health">{esc(f["health"])}</div>' if f["health"] else ""
         rows.append(f'<tr class="{esc(f["result"].replace(" ", "-"))}"><td class="path">{path}{note}{listed}</td>'
                     f'<td>{esc(f["result"])}{health_note}</td>{counts}<td>{link}</td></tr>')
     totals = summary(report["files"])
@@ -563,8 +569,7 @@ def cmd_comment(args):
             counts = f["counts"]
             numbers = (f"{counts['diagram']} | {counts['panel']} | {counts['vi']}" if f["result"] == "changed"
                        else "  |  |  ")
-            result = f"{f['result']}, **{f['health']}**" if f["health"] == "now broken" else result_text(f)
-            print(f"| [{code(f['path'])}]({url}{f['view']}.html) | {result} | {numbers} |")
+            print(f"| [{code(f['path'])}]({url}{f['view']}.html) | {result_text(f)} | {numbers} |")
         if len(viewed) > args.rows:
             print(f"\nand [{len(viewed) - args.rows} more]({url}).")
     print(f"\n<sub>{CAVEAT}</sub>")
