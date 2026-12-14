@@ -28,8 +28,9 @@ them.
 ## The `systemcore-deploy` script
 
 The add-on's script sets up the remote, and does the few things git can't do on its own: sending
-add-ons, listing the robot's deploy history, and managing the projects on the robot. LabVIEW's
-Deploy runs the same script. It's in the add-on's `vi.lib/systemcore-deploy` folder:
+add-ons, listing the robot's deploy history, managing the projects on the robot, and stopping and
+starting the robot program. LabVIEW's Deploy runs the same script. It's in the add-on's
+`vi.lib/systemcore-deploy` folder:
 
 | Platform | Script |
 |---|---|
@@ -302,24 +303,27 @@ shows (or the key's comment). While the team key is off, the robot keeps at leas
 If the robot's OS is reinstalled, its host key changes, and SSH refuses to connect. If you expect
 that, run `systemcore-deploy setup-remote --trust-new-hostkey`, which forgets the old key.
 
-## Stop, start, and restart a deployment
-
-You can stop, start, or restart the currently running deployment directly from the command line using SSH:
+## Stop, start, and restart the robot program
 
 ```sh
-ssh lvdeploy@<robot> stop
+systemcore-deploy stop       # stop the robot program
+systemcore-deploy start      # start it again
+systemcore-deploy restart    # stop it and start it again
 ```
-```sh
-ssh lvdeploy@<robot> start
-```
-```sh
-ssh lvdeploy@<robot> restart
-```
-- **stop** stops the currently running deployment.
-- **start** starts the deployed program.
-- **restart** stops and starts the deployed program again.
 
-These commands control the program already deployed to the robot; they do not upload or change project files.
+They control the program the robot already runs; they don't send or change anything. A stopped
+program stays stopped until `start`, the next deploy, or a reboot. They find the robot and the SSH
+key like the other commands (`--target`, `--key`), and on the robot itself they act on that robot.
+
+The script runs these commands on the robot over SSH with your deploy key, as the deploy account.
+Without the script, the same works with `ssh` (it needs the deploy key, as for `git push`), and
+`status` shows the deployed program and whether it runs:
+
+```sh
+ssh lvdeploy@<robot> stop        # also start, restart and status
+```
+
+The robot needs systemcore-labview 0.0.548 or later for these commands.
 
 ## Exit codes of the script
 
