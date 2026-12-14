@@ -43,6 +43,23 @@ See [GitHub's official documentation](https://help.github.com/articles/using-pul
 - Test changes to the APIs on a Systemcore robot with a project created from the
   FRC robot project template.
 
+# Reviewing VI changes
+
+GitHub can't show what changed in a VI, so each pull request that changes LabVIEW files gets a VI review:
+before and after views of its VIs and controls (block diagram, front panel, connector pane and properties),
+made by [lvkit](https://github.com/pragmatest-dev/lvkit) without LabVIEW and published on the repository's
+GitHub Pages site. A comment on the pull request and its "VI review" status link to it.
+
+- In a VI's view, select a change, choose **Copy link to change N** and paste the link in a comment on the
+  file in **Files changed**.
+- lvkit can miss changes (some data type changes, for one), so "no differences found" doesn't mean a file is
+  the same. Open a VI in LabVIEW when it matters.
+- The **VI Review** workflow (`.github/workflows/vi-review.yml`) runs for the pull request and triggers
+  **VI Review Publish** (`vi-review-publish.yml`), which runs `scripts/vi_review.py` from main. To review a
+  pull request again, run VI Review Publish from the Actions tab with its number. Reviews stay for 30 days.
+- To look at a review before it's published, run lvkit yourself: `pip install lvkit`, then
+  `lvkit diff before.vi after.vi --open`.
+
 # Developer Certificate of Origin (DCO)
 
    Developer's Certificate of Origin 1.1

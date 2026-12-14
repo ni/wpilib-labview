@@ -1,0 +1,211 @@
+name: VI Review Publish
+
+# Publishes the VI review of a pull request to GitHub Pages: before and after views of the VIs and controls
+# it changes, made by lvkit without LabVIEW (scripts/vi_review.py). It links the review from the pull request
+# in a comment and a "VI review" commit status.
+#
+# The VI Review workflow (vi-review.yml) runs for the pull request and triggers this one, which runs from main
+# with write access, so it never runs the pull request's code: it checks out its files to read them with
+# lvkit. lvkit's pages hold text from the VIs, so the site shows each in a sandboxed frame.
+#
+# Settings: Pages' source is GitHub Actions. Re-run a review with Run workflow and the pull request's number.
+
+on:
+  workflow_run:
+    workflows: [ VI Review ]
+    types: [ completed ]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: number
+
+permissions: {}
+
+env:
+  LVKIT_VERSION: 0.9.1
+
+jobs:
+  report:
+    name: Report
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+      head: ${{ steps.pr.outputs.head }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0    # for the pull request's merge base
+          persist-credentials: false
+
+      - name: Find the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          INPUT_PR: ${{ inputs.pr }}
+          RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            pr="$INPUT_PR"
+          else
+            # The event doesn't name a pull request from a fork, so find the open one at the commit
+            pr="$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
+                    --jq ".[] | select(.head.sha == \"$RUN_HEAD\") | .number" | head -n 1)"
+          fi
+          if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
+            echo "No open pull request is at $RUN_HEAD now; the run for its new commit reviews it" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          read -r head base_ref < <(gh api "repos/$REPO/pulls/$pr" --jq '.head.sha + " " + .base.ref')
+          if [ "$EVENT" != workflow_dispatch ] && [ "$head" != "$RUN_HEAD" ]; then
+            echo "#$pr has moved on from $RUN_HEAD; the run for its new commit reviews it" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git fetch --no-tags origin "+refs/heads/$base_ref:refs/remotes/origin/$base_ref" "+refs/pull/$pr/head:refs/remotes/origin/pr/$pr"
+          if [ "$(git rev-parse "origin/pr/$pr")" != "$head" ]; then
+            echo "::error::refs/pull/$pr/head isn't $head"
+            exit 1
+          fi
+          base="$(git merge-base "origin/$base_ref" "$head")"
+          echo "Reviewing #$pr at $head against $base, where it branched from $base_ref" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "pr=$pr"; echo "head=$head"; echo "base=$base"; } >> "$GITHUB_OUTPUT"
+
+      # Only to read: no symbolic links, which could point lvkit at the runner's own files, and no LFS
+      - name: Check out both sides
+        if: steps.pr.outputs.pr
+        env:
+          BASE: ${{ steps.pr.outputs.base }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+          GIT_LFS_SKIP_SMUDGE: 1
+        run: |
+          git -c core.symlinks=false worktree add --detach "$RUNNER_TEMP/trees/base" "$BASE"
+          git -c core.symlinks=false worktree add --detach "$RUNNER_TEMP/trees/head" "$HEAD_SHA"
+
+      - uses: actions/setup-python@v7
+        if: steps.pr.outputs.pr
+        with:
+          python-version: '3.13'
+
+      - name: Install lvkit
+        if: steps.pr.outputs.pr
+        run: python -m pip install "lvkit==$LVKIT_VERSION"
+
+      - name: Review the VIs
+        if: steps.pr.outputs.pr
+        env:
+          PR: ${{ steps.pr.outputs.pr }}
+          BASE: ${{ steps.pr.outputs.base }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+        run: |
+          python scripts/vi_review.py report --pr "$PR" --base "$BASE" --head "$HEAD_SHA" \
+            --base-tree "$RUNNER_TEMP/trees/base" --head-tree "$RUNNER_TEMP/trees/head" --out "$RUNNER_TEMP/report"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.pr.outputs.pr
+        with:
+          name: vi-review-${{ steps.pr.outputs.pr }}-${{ steps.pr.outputs.head }}
+          path: ${{ runner.temp }}/report/
+          retention-days: 30   # how long the review stays published
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: report
+    if: needs.report.outputs.pr
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read          # the reviews of other runs, published again
+      contents: read
+      pages: write
+      id-token: write        # actions/deploy-pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}vi-review/
+    # One deployment at a time. A new one cancels any waiting, but a deployment is the whole site, so each
+    # publishes every review this workflow made in the last 30 days, the waiting ones' too.
+    concurrency:
+      group: vi-review-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vi-review-${{ needs.report.outputs.pr }}-${{ needs.report.outputs.head }}
+          path: ${{ runner.temp }}/reports/${{ github.run_id }}
+
+      - name: Collect the other reviews
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/vi_review.py collect --out "$RUNNER_TEMP/reports"
+
+      - name: Build the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/vi_review.py site --reports "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/site"
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/site
+
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+  # Apart from Publish, so it runs when a newer run's deployment cancels this one's: that deployment
+  # publishes this review too
+  link:
+    name: Link from the pull request
+    needs: [ report, publish ]
+    if: always() && needs.report.result == 'success' && needs.report.outputs.pr && needs.publish.result != 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read            # the site's address
+      pull-requests: write   # the comment linking the review
+      statuses: write        # the VI review status on the commit
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vi-review-${{ needs.report.outputs.pr }}-${{ needs.report.outputs.head }}
+          path: ${{ runner.temp }}/report
+
+      - name: Comment and set the status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.report.outputs.pr }}
+          HEAD_SHA: ${{ needs.report.outputs.head }}
+        run: |
+          site="$(gh api "repos/$REPO/pages" --jq .html_url)"
+          url="${site%/}/vi-review/pr/$PR/$HEAD_SHA/"
+          report="$RUNNER_TEMP/report"
+          python3 scripts/vi_review.py comment --report "$report" --url "$url" > "$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=success -f context="VI review" -f target_url="$url" \
+            -f description="$(python3 scripts/vi_review.py comment --report "$report" --url "$url" --line)" > /dev/null
+          # The comment is about the pull request's head: a slow review of an older commit doesn't replace it
+          if [ "$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)" != "$HEAD_SHA" ]; then
+            echo "#$PR has moved on from $HEAD_SHA, so its comment stays" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # One comment, updated for each new commit
+          comment="$(gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- vi-review -->"))) | .id' | head -n 1)"
+          if [ -n "$comment" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$comment" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null
+          fi
