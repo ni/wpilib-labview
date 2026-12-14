@@ -27,6 +27,7 @@ frame, an origin of its own that can't reach the site.
 """
 
 import argparse
+import ast
 import concurrent.futures
 import gzip
 import hashlib
@@ -144,10 +145,142 @@ class Lvkit:
                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
         except subprocess.TimeoutExpired:
             return 1, "lvkit took more than 10 minutes"
-        problem = "\n".join(line for line in run.stderr.splitlines() if line.strip())
+        problem = lvkit_message(run.stderr)
         for tree, name in ((self.head_tree, "head"), (self.base_tree, "base")):
             problem = problem.replace(str(tree) + os.sep, f"{name}/").replace(str(tree), name)
-        return run.returncode, problem[-600:]
+        return run.returncode, problem
+
+
+def lvkit_message(stderr):
+    """lvkit's last warning without the file it's about (the review names it), else its last line."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    for line in reversed(lines):
+        if line.startswith("warning: "):
+            parts = line[len("warning: "):].split(": ")  # <file>: <stage>: <message>
+            return ": ".join(parts[2:] if len(parts) > 2 else parts[-1:])[:300]
+    return lines[-1][:300] if lines else ""
+
+
+# Facts of a change that are only about how the panel looks, by the word that sums them up
+LOOK = {"moved": re.compile(r"moved \(-?\d+, -?\d+\) → \(-?\d+, -?\d+\)"),
+        "resized": re.compile(r"resized \(-?\d+, -?\d+\) → \(-?\d+, -?\d+\)"),
+        "recoloured": re.compile(r".+ colour (default|#[0-9A-Fa-f]{6}) → (default|#[0-9A-Fa-f]{6})"),
+        "reshaped": re.compile(r"shape changed")}
+
+
+def split_detail(detail):
+    """A change's facts that matter, and the words for the ones only about how it looks."""
+    facts, look = [], []
+    for fact in detail.split("; ") if detail else []:
+        word = fact if fact in LOOK else next((w for w, pattern in LOOK.items() if pattern.fullmatch(fact)), None)
+        if word is None:
+            facts.append(fact)
+        elif word not in look:
+            look.append(word)
+    return facts, look
+
+
+def compact(detail):
+    """A change's detail with its facts about how it looks said in a word each ("moved", "recoloured"), and a
+    changed value or type said as the parts that changed."""
+    facts, look = split_detail(" ".join(detail.split()))
+    return "; ".join([part for fact in facts for part in value_changes(fact)] + look)
+
+
+def shorten(text, limit):
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def value_changes(fact, limit=6):
+    """The parts of a changed value or type that changed ("Mode: 2 → 0", "items added: Auto"), when lvkit
+    wrote out a whole cluster, array, enum or cluster type; else the fact, shortened."""
+    parts = fact.split(" → ")
+    if len(parts) != 2:
+        return [shorten(fact, 300)]
+    prefix = "default " if all(p.startswith("default ") for p in parts) else ""
+    a, b = (p[len(prefix):] for p in parts)
+    if a == b:  # lvkit reports a constant whose type changed, its value the same
+        return [f"{prefix}same value, different type"]
+    old, new = literal(a), literal(b)
+    if isinstance(old, (dict, list, tuple)) and isinstance(new, (dict, list, tuple)):
+        changed = list(leaf_changes(old, new, ""))
+        if not changed:  # equal once read, like 1 and 1.0
+            return [f"{prefix}same value, different type"]
+    elif (members_a := type_members(a)) and (members_b := type_members(b)):
+        changed = member_changes(members_a, members_b)
+    else:
+        unread = " (lvkit can't read it)" if "?" in (a, b) else ""
+        return [f"{prefix}{shorten(a, 80)} → {shorten(b, 80)}{unread}"]
+    more = [f"and {len(changed) - limit} more"] if len(changed) > limit else []
+    return [prefix + c for c in changed[:limit]] + more
+
+
+def literal(text):
+    """A value lvkit wrote as a Python literal, else None."""
+    try:
+        return ast.literal_eval(text)
+    except (ValueError, SyntaxError, MemoryError, RecursionError):
+        return None
+
+
+def type_members(text):
+    """A type lvkit wrote as name{member, member} (a cluster or enum): its name and members, else None."""
+    m = re.fullmatch(r"([^{}]*)\{(.*)\}", text)
+    if not m:
+        return None
+    members, depth, current = [], 0, ""
+    for ch in m[2]:
+        if ch == "," and depth == 0:
+            members.append(current.strip())
+            current = ""
+            continue
+        depth += (ch == "{") - (ch == "}")
+        current += ch
+    return m[1], [*members, current.strip()]
+
+
+def member_changes(a, b):
+    (name_a, members_a), (name_b, members_b) = a, b
+    changed = [f"{shorten(name_a, 60)} → {shorten(name_b, 60)}"] if name_a != name_b else []
+    added = [m for m in members_b if m not in members_a]
+    removed = [m for m in members_a if m not in members_b]
+    if added:
+        changed.append("added " + ", ".join(shorten(m, 60) for m in added))
+    if removed:
+        changed.append("removed " + ", ".join(shorten(m, 60) for m in removed))
+    if not added and not removed and members_a != members_b:
+        changed.append("reordered")
+    return changed or ["same members, different type"]
+
+
+def leaf_changes(old, new, path):
+    def short(value):
+        shown = str(value if isinstance(value, (int, float)) else repr(value)).replace("\\n", " ")
+        return shorten(" ".join(shown.split()), 60)
+
+    if isinstance(old, dict) and isinstance(new, dict):
+        for key in [*old, *(k for k in new if k not in old)]:
+            at = f"{path}.{key}" if path else str(key)
+            if key not in new:
+                yield f"{at} removed"
+            elif key not in old:
+                yield f"{at} added: {short(new[key])}"
+            else:
+                yield from leaf_changes(old[key], new[key], at)
+    elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new):
+        for i, (a, b) in enumerate(zip(old, new)):
+            yield from leaf_changes(a, b, f"{path}[{i}]")
+    elif old != new:
+        yield f"{path or 'value'}: {short(old)} → {short(new)}"
+
+
+def appearance_only(line):
+    """Whether a change line ([symbol, kind, label, detail]) is only about how the panel looks."""
+    symbol, kind, _, detail = line
+    if kind == "decoration":
+        return True
+    facts, look = split_detail(detail)
+    return symbol == "~" and not facts and bool(look)
 
 
 def view_id(path):
@@ -174,8 +307,8 @@ def saved_state(view, added):
 
 def new_entry(c, result, problem=""):
     return {"path": c.path, "old_path": c.old_path, "change": c.change, "view": None, "result": result,
-            "health": "", "partial": False, "counts": {"diagram": 0, "panel": 0, "vi": 0}, "changes": [],
-            "problem": problem}
+            "health": "", "partial": False, "counts": {"diagram": 0, "panel": 0, "vi": 0, "look": 0},
+            "changes": [], "problem": problem}
 
 
 def review_file(c, lvkit, work, views):
@@ -201,27 +334,30 @@ def review_file(c, lvkit, work, views):
         status, problem = lvkit("diff", before, after, "--format", "json", "-o", changes_json)
         if status in (0, 3) and changes_json.is_file():
             changes = json.loads(changes_json.read_text(encoding="utf-8"))["changes"]
-            for ch in changes:
-                pictures = ch.get("pictures") or []
-                if ch.get("kind") in ("property", "connector_pane"):
+            lines = [[SYMBOLS.get(ch.get("change"), "~"), str(ch.get("kind", "")).replace("_", " "),
+                      " ".join(str(ch.get("label") or "").split()), compact(str(ch.get("detail") or ""))]
+                     for ch in changes]
+            for ch, line in zip(changes, lines):
+                if appearance_only(line):
+                    entry["counts"]["look"] += 1
+                elif ch.get("kind") in ("property", "connector_pane"):
                     entry["counts"]["vi"] += 1
                 else:
-                    entry["counts"]["diagram" if "block-diagram" in pictures else "panel"] += 1
-            entry["changes"] = [[SYMBOLS.get(ch.get("change"), "~"), str(ch.get("kind", "")).replace("_", " "),
-                                 str(ch.get("label") or ""), str(ch.get("detail") or "")]
-                                for ch in changes[:CHANGE_LINES]]
-            entry["result"] = "changed" if changes else "no differences found"
+                    entry["counts"]["diagram" if "block-diagram" in (ch.get("pictures") or []) else "panel"] += 1
+            # The changes that matter first, so they're the ones kept
+            entry["changes"] = sorted(lines, key=appearance_only)[:CHANGE_LINES]
+            look = entry["counts"]["look"]
+            entry["result"] = ("no differences found" if not changes else
+                               "appearance only" if look == len(changes) else "changed")
             status, problem = lvkit("diff", before, after, "--format", "html", "-o", page)
     if status not in (0, 3) or not page.is_file():
-        problem = problem or f"lvkit exited with {status}"
-        if entry["result"] in ("changed", "no differences found"):
+        if entry["result"] in ("changed", "appearance only", "no differences found"):
             # lvkit compared the VIs but couldn't draw them (a global VI has no diagram to draw, for one)
-            entry["problem"] = f"lvkit couldn't draw it, so it has no view: {problem}"
+            entry["problem"] = "lvkit couldn't draw it, so it has no view"
         else:
-            entry["result"], entry["problem"] = "failed", problem
+            entry["result"], entry["problem"] = "failed", problem or f"lvkit exited with {status}"
         return entry
     entry["partial"] = status == 3
-    entry["problem"] = problem if status == 3 else ""
     view = page.read_bytes()
     entry["health"] = saved_state(view, c.change == "added")
     (views / f"{vid}.lvkit.gz").write_bytes(gzip.compress(view + TRACK_SELECTION, 9, mtime=0))
@@ -283,13 +419,16 @@ def checked(report, folder):
         if view is not None and not (isinstance(view, str) and VIEW_ID.fullmatch(view)
                                      and (folder / "views" / f"{view}.lvkit.gz").is_file()):
             raise ValueError(f"bad view {view!r}")
-        counts = {k: int(f["counts"].get(k, 0)) for k in ("diagram", "panel", "vi")}
+        counts = {k: int(f["counts"].get(k, 0)) for k in COUNTS}
         changes = [[text(x, 500) for x in line[:4]] for line in f.get("changes", [])[:CHANGE_LINES]]
+        problem = text(f.get("problem", ""), 300)
+        if problem.startswith("lvkit couldn't draw it"):  # reports made before it left out lvkit's message
+            problem = "lvkit couldn't draw it, so it has no view"
         files.append({"path": text(f["path"]), "old_path": text(f.get("old_path", "")), "change": text(f["change"]),
                       "view": view, "result": f["result"] if f["result"] in ORDER else "unknown",
                       "health": f.get("health") if SAVED_NOTE.fullmatch(str(f.get("health"))) else "",
                       "partial": f.get("partial") is True,
-                      "counts": counts, "changes": changes, "problem": text(f.get("problem", ""))})
+                      "counts": counts, "changes": changes, "problem": problem})
     lvkit = str(report.get("lvkit", ""))
     return {"pr": pr, "base": report["base"], "head": report["head"],
             "lvkit": lvkit if re.fullmatch(r"[\w.+-]{1,40}", lvkit) else "",
@@ -349,8 +488,13 @@ def redirect(target):
             f'<title>VI review</title>\n</head>\n<body><a href="{esc(target)}">VI review</a></body>\n</html>\n')
 
 
-ORDER = {"changed": 0, "added": 1, "renamed": 1, "failed": 2, "no differences found": 3, "deleted": 4,
-         "not shown": 5}
+ORDER = {"changed": 0, "added": 1, "appearance only": 2, "failed": 3, "no differences found": 4, "deleted": 5,
+         "not shown": 6}
+# A changed file's counts of changes: on the diagram, only on the panel, to the VI, and only to how things look
+COUNTS = ("diagram", "panel", "vi", "look")
+COUNT_TITLES = ("Changes on the block diagram", "Changes on the front panel",
+                "Changes to the VI's properties and connector pane",
+                "Changes only to how things look: moved, resized, recoloured or reshaped")
 
 
 def sorted_files(files):
@@ -394,13 +538,33 @@ def report_page(report, repo, pr_info, newer):
         note = "".join(f'<div class="problem">{esc(n)}</div>' for n in notes)
         listed = ""
         if f["changes"]:
-            items = "".join(f'<li><span class="sym">{esc(s)}</span> {esc(k)} <b>{esc(label)}</b>'
-                            f'{": " + esc(detail) if detail else ""}</li>' for s, k, label, detail in f["changes"])
+            items, look_only = [], 0
+            # A cluster's added and removed fields, which its own change names ("added X, Y")
+            members = {(label, fact.split(" ", 1)[0]): fact.split(" ", 1)[1].split(", ")
+                       for s, _, label, detail in f["changes"] if s == "~"
+                       for fact in detail.split("; ") if fact.startswith(("added ", "removed "))}
+            for s, k, label, detail in f["changes"]:
+                if appearance_only([s, k, label, detail]):
+                    look_only += 1
+                    continue
+                parent, _, leaf = label.rpartition(".")
+                if s in "+-" and leaf in members.get((parent, "added" if s == "+" else "removed"), ()):
+                    continue
+                facts, look = split_detail(detail)
+                also = f' <span class="look">(also {", ".join(look)})</span>' if look else ""
+                items.append(f'<li><span class="sym">{esc(s)}</span> {esc(k)} <b>{esc(label)}</b>'
+                             f'{": " + esc("; ".join(facts)) if facts else ""}{also}</li>')
+            shown = len(items)
+            if look_only:
+                items.append(f'<li class="look">{look_only} only moved, resized, recoloured or reshaped</li>')
             more = sum(f["counts"].values()) - len(f["changes"])
-            more = f"<li>and {more} more in the view</li>" if more > 0 else ""
-            listed = f"<details><summary>Changes</summary><ul>{items}{more}</ul></details>"
-        counts = (f'<td class="n">{f["counts"]["diagram"]}</td><td class="n">{f["counts"]["panel"]}</td>'
-                  f'<td class="n">{f["counts"]["vi"]}</td>' if f["result"] == "changed" else '<td colspan="3"></td>')
+            if more > 0:
+                items.append(f"<li>and {more} more in the view</li>")
+            label = f"{shown} change{'s' if shown != 1 else ''}" if shown else "Changes"
+            listed = f"<details><summary>{label}</summary><ul>{''.join(items)}</ul></details>"
+        counted = f["result"] in ("changed", "appearance only")
+        counts = ("".join(f'<td class="n">{f["counts"][k]}</td>' for k in COUNTS) if counted
+                  else f'<td colspan="{len(COUNTS)}"></td>')
         health_note = f'<div class="health">{esc(f["health"])}</div>' if f["health"] else ""
         rows.append(f'<tr class="{esc(f["result"].replace(" ", "-"))}"><td class="path">{path}{note}{listed}</td>'
                     f'<td>{esc(f["result"])}{health_note}</td>{counts}<td>{link}</td></tr>')
@@ -418,8 +582,7 @@ copy the link to it and put it in a comment on the file in the pull request's
 {newer_note}<p class="note">{esc(CAVEAT)}</p>
 <p>{esc(totals) or "No LabVIEW files changed."}</p>
 <table>
-<thead><tr><th>File</th><th>Result</th><th title="Changes on the block diagram">Diagram</th>
-<th title="Changes only on the front panel">Panel</th><th title="Changes to the VI's properties and connector pane">VI</th>
+<thead><tr><th>File</th><th>Result</th>{"".join(f'<th title="{t}">{h}</th>' for h, t in zip(("Diagram", "Panel", "VI", "Look"), COUNT_TITLES))}
 <th></th></tr></thead>
 <tbody>
 {chr(10).join(rows)}
@@ -563,12 +726,11 @@ def cmd_comment(args):
           f"To comment on a change, open its view, select the change, copy the link to it and put it in a "
           f"comment on the file in **Files changed**.\n")
     if viewed:
-        print("| File | Result | Diagram | Panel | VI |")
-        print("|---|---|--:|--:|--:|")
+        print("| File | Result | Diagram | Panel | VI | Look |")
+        print("|---|---|--:|--:|--:|--:|")
         for f in viewed[:args.rows]:
-            counts = f["counts"]
-            numbers = (f"{counts['diagram']} | {counts['panel']} | {counts['vi']}" if f["result"] == "changed"
-                       else "  |  |  ")
+            numbers = (" | ".join(str(f["counts"][k]) for k in COUNTS) if f["result"] in ("changed", "appearance only")
+                       else "  |  |  |  ")
             print(f"| [{code(f['path'])}]({url}{f['view']}.html) | {result_text(f)} | {numbers} |")
         if len(viewed) > args.rows:
             print(f"\nand [{len(viewed) - args.rows} more]({url}).")

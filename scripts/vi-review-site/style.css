@@ -60,7 +60,8 @@ td.n {
   color: #cf222e;
 }
 
-.health {
+.health,
+.look {
   color: GrayText;
   font-size: 0.9em;
 }
