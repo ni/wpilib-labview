@@ -448,7 +448,7 @@ def checked(report, folder):
         counts = {k: int(f["counts"].get(k, 0)) for k in COUNTS}
         changes = [[text(x, 500) for x in line[:4]] for line in f.get("changes", [])[:CHANGE_LINES]]
         problem = text(f.get("problem", ""), 300)
-        if problem.startswith("lvkit couldn't draw it"):  # reports made before it left out lvkit's message
+        if problem.startswith("lvkit couldn't draw it, so it has no view:"):  # reports made before it left out lvkit's message
             problem = "lvkit couldn't draw it, so it has no view"
         files.append({"path": text(f["path"]), "old_path": text(f.get("old_path", "")), "change": text(f["change"]),
                       "view": view, "frames": frames, "result": f["result"] if f["result"] in ORDER else "unknown",
