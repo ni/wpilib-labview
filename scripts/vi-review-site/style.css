@@ -76,7 +76,7 @@ details ul {
   font-family: ui-monospace, Consolas, monospace;
 }
 
-/* A viewer page: a bar above lvkit's view */
+/* A viewer page: a bar above lvkit's view, or its front panels one above the other */
 body.viewer {
   display: flex;
   flex-direction: column;
@@ -95,6 +95,28 @@ body.viewer header {
 body.viewer header .path {
   flex: 1;
   min-width: 12rem;
+}
+
+body.viewer section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+body.viewer section + section {
+  border-top: 1px solid #8884;
+}
+
+body.viewer h2 {
+  margin: 0;
+  padding: 0.2rem 1rem;
+  font-size: 0.95em;
+}
+
+body.viewer h2 a {
+  font-weight: normal;
+  margin-left: 0.6rem;
 }
 
 body.viewer iframe {

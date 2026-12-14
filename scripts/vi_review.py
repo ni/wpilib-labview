@@ -8,8 +8,9 @@
 
     python3 scripts/vi_review.py report --pr N --base SHA --head SHA --base-tree DIR --head-tree DIR --out DIR
         Runs lvkit (installed in this Python) on each changed VI and control: a diff of one that changed, a
-        view of one that was added. The trees are checkouts of the two commits. DIR gets report.json and the
-        views, views/<id>.lvkit.gz.
+        view of one that was added, and its front panels when lvkit can't draw its diagram (a global VI). The
+        trees are checkouts of the two commits. DIR gets report.json and the views, views/<id>.lvkit.gz
+        (or views/<id>-before.lvkit.gz and -after for front panels).
 
     python3 scripts/vi_review.py site --reports DIR --out DIR [--repo OWNER/NAME]
         Builds the site from the reports in DIR's folders: a page for each report (the latest few of each
@@ -306,8 +307,8 @@ def saved_state(view, added):
 
 
 def new_entry(c, result, problem=""):
-    return {"path": c.path, "old_path": c.old_path, "change": c.change, "view": None, "result": result,
-            "health": "", "partial": False, "counts": {"diagram": 0, "panel": 0, "vi": 0, "look": 0},
+    return {"path": c.path, "old_path": c.old_path, "change": c.change, "view": None, "frames": [],
+            "result": result, "health": "", "partial": False, "counts": {"diagram": 0, "panel": 0, "vi": 0, "look": 0},
             "changes": [], "problem": problem}
 
 
@@ -351,17 +352,39 @@ def review_file(c, lvkit, work, views):
                                "appearance only" if look == len(changes) else "changed")
             status, problem = lvkit("diff", before, after, "--format", "html", "-o", page)
     if status not in (0, 3) or not page.is_file():
-        if entry["result"] in ("changed", "appearance only", "no differences found"):
-            # lvkit compared the VIs but couldn't draw them (a global VI has no diagram to draw, for one)
-            entry["problem"] = "lvkit couldn't draw it, so it has no view"
-        else:
-            entry["result"], entry["problem"] = "failed", problem or f"lvkit exited with {status}"
+        if entry["result"] in ("changed", "appearance only", "no differences found", "added"):
+            # lvkit read the VI but couldn't draw its diagram (a global VI has none): show its front panels
+            sides = [("after", after)] if c.change == "added" else [("before", before), ("after", after)]
+            return panels_view(entry, sides, lvkit, work, views, vid)
+        entry["result"], entry["problem"] = "failed", problem or f"lvkit exited with {status}"
         return entry
     entry["partial"] = status == 3
     view = page.read_bytes()
     entry["health"] = saved_state(view, c.change == "added")
     (views / f"{vid}.lvkit.gz").write_bytes(gzip.compress(view + TRACK_SELECTION, 9, mtime=0))
     entry["view"] = vid
+    return entry
+
+
+def panels_view(entry, sides, lvkit, work, views, vid):
+    """The entry of a VI whose diagram lvkit can't draw, with a view of its front panels, a frame for each
+    side (views/<id>-before.lvkit.gz and -after), when lvkit can draw those."""
+    drawn = []
+    for side, path in sides:
+        page = work / f"{vid}-{side}.html"
+        status, _ = lvkit("render", path, "--view", "front-panel", "--format", "html", "-o", page)
+        if status in (0, 3) and page.is_file():
+            drawn.append((side, page.read_bytes()))
+    if not drawn:
+        if entry["result"] == "added":
+            entry["result"] = "failed"
+        entry["problem"] = "lvkit couldn't draw it, so it has no view"
+        return entry
+    for side, view in drawn:
+        (views / f"{vid}-{side}.lvkit.gz").write_bytes(gzip.compress(view, 9, mtime=0))
+    entry["health"] = saved_state(b"".join(view for _, view in drawn), [side for side, _ in drawn] == ["after"])
+    entry["view"], entry["frames"] = vid, [side for side, _ in drawn]
+    entry["problem"] = "lvkit couldn't draw its diagram, so its view is the front panel, without the changes marked"
     return entry
 
 
@@ -416,8 +439,11 @@ def checked(report, folder):
     files = []
     for f in report["files"]:
         view = f.get("view")
+        frames = f.get("frames") or []
+        if not (isinstance(frames, list) and frames in ([], ["after"], ["before", "after"])):
+            raise ValueError(f"bad frames {frames!r}")
         if view is not None and not (isinstance(view, str) and VIEW_ID.fullmatch(view)
-                                     and (folder / "views" / f"{view}.lvkit.gz").is_file()):
+                                     and all((folder / "views" / name).is_file() for name in view_files(view, frames))):
             raise ValueError(f"bad view {view!r}")
         counts = {k: int(f["counts"].get(k, 0)) for k in COUNTS}
         changes = [[text(x, 500) for x in line[:4]] for line in f.get("changes", [])[:CHANGE_LINES]]
@@ -425,7 +451,7 @@ def checked(report, folder):
         if problem.startswith("lvkit couldn't draw it"):  # reports made before it left out lvkit's message
             problem = "lvkit couldn't draw it, so it has no view"
         files.append({"path": text(f["path"]), "old_path": text(f.get("old_path", "")), "change": text(f["change"]),
-                      "view": view, "result": f["result"] if f["result"] in ORDER else "unknown",
+                      "view": view, "frames": frames, "result": f["result"] if f["result"] in ORDER else "unknown",
                       "health": f.get("health") if SAVED_NOTE.fullmatch(str(f.get("health"))) else "",
                       "partial": f.get("partial") is True,
                       "counts": counts, "changes": changes, "problem": problem})
@@ -529,7 +555,7 @@ def report_page(report, repo, pr_info, newer):
         path = esc(f["path"])
         if f["change"] == "renamed" and f["old_path"] != f["path"]:
             path = f'{path}<br><span class="old">was {esc(f["old_path"])}</span>'
-        link = f'<a href="{f["view"]}.html">View</a>' if f["view"] else ""
+        link = (f'<a href="{f["view"]}.html">{"Panels" if f["frames"] else "View"}</a>' if f["view"] else "")
         notes = []
         if f["partial"]:
             notes.append("lvkit couldn't find some of its subVIs")
@@ -593,20 +619,37 @@ copy the link to it and put it in a comment on the file in the pull request's
     return page(f"VI review of #{pr} at {head[:7]}", body, "../../../assets/")
 
 
+def view_files(view, frames):
+    """A view's lvkit pages: one, or a front panel for each side."""
+    return [f"{view}-{side}.lvkit.gz" for side in frames] if frames else [f"{view}.lvkit.gz"]
+
+
 def viewer_page(report, f, repo):
     pr = report["pr"]
     name = f["path"].rsplit("/", 1)[-1]
-    download = re.sub(r"[^\w.-]+", "_", Path(name).stem) + (".diff.html" if f["result"] != "added" else ".html")
-    body = f"""<body class="viewer" data-view="{f["view"]}.lvkit.gz">
+    stem = re.sub(r"[^\w.-]+", "_", Path(name).stem)
+    if f["frames"]:
+        frames = "\n".join(
+            f'<section><h2>{side.capitalize()}'
+            f' <a id="download-{i}" download="{esc(stem)}.{side}.html" hidden>Download</a></h2>\n'
+            f'<iframe class="lvkit" data-view="{f["view"]}-{side}.lvkit.gz" data-download="download-{i}" '
+            f'sandbox="allow-scripts" title="lvkit view of {esc(name)}, {side}"></iframe></section>'
+            for i, side in enumerate(f["frames"]))
+        tools = ""
+    else:
+        frames = (f'<section><iframe class="lvkit" data-view="{f["view"]}.lvkit.gz" data-download="download-0" '
+                  f'sandbox="allow-scripts" title="lvkit view of {esc(name)}"></iframe></section>')
+        download = f"{stem}.diff.html" if f["result"] != "added" else f"{stem}.html"
+        tools = (f'<button id="copy" type="button">Copy link</button>\n'
+                 f'<a id="download-0" download="{esc(download)}" hidden>Download</a>\n')
+    body = f"""<body class="viewer">
 <header>
 <a href="./">#{pr} VI review</a>
 <span class="path" title="{esc(f["path"])}">{esc(f["path"])}</span>
 <span id="status">Loading…</span>
-<button id="copy" type="button">Copy link</button>
-<a id="download" download="{esc(download)}" hidden>Download</a>
-<a href="https://github.com/{repo}/pull/{pr}/files">Files changed</a>
+{tools}<a href="https://github.com/{repo}/pull/{pr}/files">Files changed</a>
 </header>
-<iframe id="viewer" sandbox="allow-scripts" title="lvkit view of {esc(name)}"></iframe>
+{frames}
 </body>"""
     return page(f"{name}: VI review of #{pr}", body, "../../../assets/", scripts=True)
 
@@ -646,7 +689,8 @@ def cmd_site(args):
         (folder / "index.html").write_text(report_page(report, args.repo, info.get(pr, {}), newer), encoding="utf-8")
         for f in report["files"]:
             if f["view"]:
-                shutil.copyfile(report["folder"] / "views" / f"{f['view']}.lvkit.gz", folder / f"{f['view']}.lvkit.gz")
+                for name in view_files(f["view"], f["frames"]):
+                    shutil.copyfile(report["folder"] / "views" / name, folder / name)
                 (folder / f"{f['view']}.html").write_text(viewer_page(report, f, args.repo), encoding="utf-8")
     for pr, head in latest.items():
         (site / "pr" / str(pr) / "index.html").write_text(redirect(f"{head}/"), encoding="utf-8")
