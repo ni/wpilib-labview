@@ -175,8 +175,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          name: wpilib-labview-${{ needs.version.outputs.version }}
           path: dist
-          merge-multiple: true
 
       # Creates the tag on this commit when the release came from the Release input. The repository
       # has immutable releases: a published release can't get assets, and this action publishes a
@@ -206,7 +206,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ steps.draft.outputs.id }}
         run: |
-          want=$(ls dist | wc -l)
+          want=$(find dist -maxdepth 1 -type f | wc -l)
           have=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID" --jq '.assets | length')
           if [ "$have" != "$want" ]; then
             echo "::error::The draft release has $have of the $want files; not publishing it"
