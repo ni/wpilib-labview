@@ -71,7 +71,11 @@ scripts/build-shims.sh windowsx86-64      # from Git Bash, with Visual Studio 20
 
 To move to a new WPILib release, change `wpilibVersion` in `natives.json` (WPILib's own libraries
 use `"version": "wpilib"`); for REV or MrcLib, change their versions. Then run
-`python scripts/fetch_natives.py --update-hashes` to record the new hashes.
+`python scripts/fetch_natives.py --update-hashes` to record the new hashes. CTRE's Phoenix 6 comes
+from its Python wheels (`"wheels"` in `natives.json`): pick the release that WPILib's
+[compatibility table](https://github.com/wpilibsuite/SystemcoreTesting/blob/main/CTR-Phoenix.md)
+lists for the WPILib release, and change the wheel URLs: Systemcore's from WPILib's 2027 Python
+index, the desktop ones from [PyPI](https://pypi.org/project/phoenix6/#files).
 
 To release, run the **Build** workflow on `main` with **Release** checked (Actions » Build » Run
 workflow). It tags the commit `v<wpilibVersion>`, or `v<wpilibVersion>.<n>` if that WPILib version
@@ -95,6 +99,11 @@ Notes:
   the HAL (`HAL_Init.vi`) before it calls REVlib VIs.
 - REV doesn't publish Windows arm64 libraries, so `wpilib-labview-win-arm64.zip` has no REV libraries,
   and its `FRC_REVLibLV` returns "not implemented" for every call.
+- The CTRELib VIs call `CTRE_PhoenixTools`, Phoenix 6's C API. The robot and the Windows and Linux
+  desktops get CTRE's hardware build of it. CTRE has no macOS hardware build, so the macOS archive
+  has the simulation build (`CTRE_PhoenixTools_Sim`) under that name, with the device simulation
+  libraries it loads, as CTRE's Python package uses on a desktop. There's no Windows arm64 build, so
+  `wpilib-labview-win-arm64.zip` has no CTRE library.
 
 ## Not done yet
 
