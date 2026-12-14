@@ -1309,15 +1309,19 @@ cmd_find_copies() {
         done < "$TMP/found"
         printf '%s\t%s\n' "$r" "$best" >> "$TMP/chosen"
     done < "$TMP/roots"
+    # Rewritten from the listed copies that still are copies, so entries for deleted folders go
+    # (also when nothing was found here)
+    { awk -F'\t' 'FILENAME == ARGV[1] { c[$1]; next } !($1 in c) { print $1 "\t" $2 }' \
+            "$TMP/chosen" "$TMP/listed"
+        cat "$TMP/chosen"; } > "$TMP/copies"
+    if [ -f "$COPIES" ] || [ -s "$TMP/copies" ]; then
+        mkdir -p "$(dirname "$COPIES")" && cp "$TMP/copies" "$COPIES" || fail WRITE "can't write $COPIES"
+    fi
     if [ ! -s "$TMP/chosen" ]; then
         say "No project copies found under $(native_path "$dir")"
         tool "RESULT OK"
         exit 0
     fi
-    # Rewritten from the listed copies that still are copies, so entries for deleted folders go
-    { awk -F'\t' 'NR == FNR { c[$1]; next } !($1 in c) { print $1 "\t" $2 }' "$TMP/chosen" "$TMP/listed"
-        cat "$TMP/chosen"; } > "$TMP/copies"
-    mkdir -p "$(dirname "$COPIES")" && cp "$TMP/copies" "$COPIES" || fail WRITE "can't write $COPIES"
     while IFS="$tab" read -r r d; do
         say "$(printf '%.12s' "$r")  $(native_path "$d")"
         tool "KNOWN_COPY $r$tab$(native_path "$d")"
