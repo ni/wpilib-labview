@@ -848,11 +848,29 @@ def cmd_site(args):
     reports, commit_reviews = load_reports(args.reports)
     info = pull_requests(args.repo, sorted({r["pr"] for r in reports}))
     required = tuple(args.require.split("/")) if args.require else None
-    # This run's review first, so the site never leaves it out; then each pull request's review of its head
-    # commit (a slow review of an older one can finish after it), then the newest
-    reports.sort(key=lambda r: ((str(r["pr"]), r["head"]) != required,
-                                r["head"] != info.get(r["pr"], {}).get("head"), -r["made"].timestamp()))
-    kept, per_pr, size = [], {}, 0
+
+    def is_required(report):
+        return (str(report["pr"]), report["head"]) == required
+
+    def by_recency(report):
+        """Each pull request's review of its head commit first (a slow review of an older one can finish after
+        it), then the newest."""
+        return report["head"] != info.get(report["pr"], {}).get("head"), -report["made"].timestamp()
+
+    # What's on the site: this run's review and its commits' first, so they're never left out (Link links them)
+    reports.sort(key=lambda r: (not is_required(r), *by_recency(r)))
+    kept, per_pr, commits, size = [], {}, {}, 0
+
+    def admit_commits(report):
+        nonlocal size
+        for c in report["commits"]:
+            review = commit_reviews.get(c["sha"])
+            if review and c["sha"] not in commits:
+                views = sum(p.stat().st_size for p in (review["folder"] / "views").glob("*.lvkit.gz"))
+                if size + views <= SITE_LIMIT:
+                    size += views
+                    commits[c["sha"]] = review
+
     for report in reports:
         if per_pr.get(report["pr"], 0) >= KEEP_PER_PR:
             continue
@@ -863,19 +881,19 @@ def cmd_site(args):
         size += views
         per_pr[report["pr"]] = per_pr.get(report["pr"], 0) + 1
         kept.append(report)
-    if required and not any((str(r["pr"]), r["head"]) == required for r in kept):
+        if is_required(report):
+            admit_commits(report)
+            if any(c["reviewed"] and c["sha"] not in commits for c in report["commits"]):
+                sys.exit(f"::error::The site leaves out reviews of #{required[0]}'s commits, so they can't be "
+                         f"linked; are they under the size limit?")
+    if required and not any(is_required(r) for r in kept):
         sys.exit(f"::error::The site leaves out the review of #{required[0]} at {required[1][:7]}, so it can't be "
                  f"linked; is it valid, and under the size limit?")
-    # The reviews of the kept reviews' commits, while there's room
-    commits = {}
+    # The other reviews' commits, while there's room
     for report in kept:
-        for c in report["commits"]:
-            review = commit_reviews.get(c["sha"])
-            if review and c["sha"] not in commits:
-                views = sum(p.stat().st_size for p in (review["folder"] / "views").glob("*.lvkit.gz"))
-                if size + views <= SITE_LIMIT:
-                    size += views
-                    commits[c["sha"]] = review
+        admit_commits(report)
+    # Which review of each pull request is its latest doesn't depend on which run built the site
+    kept.sort(key=by_recency)
 
     def write_review(review, folder, page_html):
         folder.mkdir(parents=True)
