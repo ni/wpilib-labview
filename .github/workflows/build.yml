@@ -17,6 +17,17 @@ on:
 permissions:
   contents: read
 
+# Releases run one at a time, from choosing the tag to publishing it: two at once could choose the same tag,
+# and replacing a draft's files deletes the ones another run uploaded, so one could publish an incomplete
+# release, which can't be fixed. A waiting release starts after the running one, so it chooses the next tag (or
+# fails, if its commit is released); GitHub keeps one waiting, so a third cancels it before it does anything.
+# Other runs aren't limited.
+concurrency:
+  group: >-
+    ${{ ((github.event_name == 'workflow_dispatch' && inputs.release) || startsWith(github.ref, 'refs/tags/v'))
+    && 'release' || format('build-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
   # The version to build, and for a release its tag (scripts/version.py), worked out first so a
   # release that can't be made fails before anything is built
