@@ -44,6 +44,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -148,7 +149,7 @@ class Lvkit:
         self.base_tree, self.head_tree = base_tree, head_tree
         self.local = threading.local()
         self.lock = threading.Lock()
-        self.head_files = None
+        self.head_links = None
         self.caches = Path(tempfile.mkdtemp(prefix="lvkit-"))
         # Each add-on's vi.lib is a vi.lib to its VIs; the head's first, then the base's for what it removed
         self.libraries = ["--no-auto-vilib"]
@@ -157,11 +158,6 @@ class Lvkit:
                 self.libraries += ["--vilib", str(vilib)]
 
     def __call__(self, *args):
-        status, _, problem = self.run(*args)
-        return status, problem
-
-    def run(self, *args):
-        """lvkit's exit status, what it printed and its problem."""
         if not hasattr(self.local, "cache"):
             self.local.cache = Path(tempfile.mkdtemp(dir=self.caches))
         env = dict(os.environ, LVKIT_CACHE_DIR=str(self.local.cache))
@@ -169,23 +165,29 @@ class Lvkit:
             run = subprocess.run([sys.executable, "-m", "lvkit", *map(str, args), *self.libraries], env=env,
                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
         except subprocess.TimeoutExpired:
-            return 1, "", "lvkit took more than 10 minutes"
+            return 1, "lvkit took more than 10 minutes"
         problem = lvkit_message(run.stderr)
         for tree, name in ((self.head_tree, "head"), (self.base_tree, "base")):
             problem = problem.replace(str(tree) + os.sep, f"{name}/").replace(str(tree), name)
-        return run.returncode, run.stdout, problem
+        return run.returncode, problem
 
     def callers_of(self, path):
-        """The head's VIs whose link tables name path's file (by its name, as LabVIEW does)."""
+        """The head's VIs whose link tables record a path to path (relative to them, or under an add-on's
+        vi.lib or resource folder): its callers, not other VIs of the same name."""
         with self.lock:
-            if self.head_files is None:
+            if self.head_links is None:
                 tree = self.head_tree
-                self.head_files = [(f.relative_to(tree).as_posix(), f.read_bytes()) for f in sorted(tree.rglob("*"))
-                                   if f.suffix.lower() in (".vi", ".vim", ".vit") and f.is_file()
-                                   and not f.is_symlink()]
-        name = Path(path).name.encode("latin-1", "replace")
-        needle = bytes([len(name)]) + name if len(name) < 256 else name
-        return [rel for rel, data in self.head_files if rel != path and needle in data]
+                roots = {"<vilib>": sorted(p.relative_to(tree).as_posix() for p in tree.glob("lvaddons/*/1/vi.lib")),
+                         "<resource>": sorted(p.relative_to(tree).as_posix()
+                                              for p in tree.glob("lvaddons/*/1/resource"))}
+                self.head_links = []
+                for f in sorted(tree.rglob("*")):
+                    if f.suffix.lower() in (".vi", ".vim", ".vit") and f.is_file() and not f.is_symlink():
+                        rel = f.relative_to(tree).as_posix()
+                        targets = {t.lower() for absolute, parts in link_paths(f.read_bytes())
+                                   for t in resolve_link(absolute, parts, rel, roots)}
+                        self.head_links.append((rel, targets))
+        return [rel for rel, targets in self.head_links if rel != path and path.lower() in targets]
 
 
 def lvkit_message(stderr):
@@ -348,24 +350,81 @@ def new_entry(c, result, problem=""):
             "changes": [], "problem": problem, "findings": []}
 
 
+def rsrc_blocks(data):
+    """A LabVIEW file's resources: each block's name (LVSR, LIvi, ...) and the data of its sections. The
+    file starts with a header naming where the block list and the data are; each block in the list names
+    its sections, each section where its data is (a length, then the bytes). Raises ValueError for a file
+    that isn't one."""
+    try:
+        if data[:6] != b"RSRC\r\n":
+            raise ValueError("not a LabVIEW resource file")
+        info, _, start, _ = struct.unpack_from(">IIII", data, 16)
+        # After a copy of the header: the block list's offset, from info
+        listing = info + struct.unpack_from(">I", data, info + 32 + 12)[0]
+        blocks = {}
+        for i in range(struct.unpack_from(">I", data, listing)[0] + 1):
+            name, count, offset = struct.unpack_from(">4sII", data, listing + 4 + 12 * i)
+            sections = []
+            for j in range(count + 1):
+                where = start + struct.unpack_from(">I", data, listing + offset + 20 * j + 12)[0]
+                size = struct.unpack_from(">I", data, where)[0]
+                sections.append(data[where + 4:where + 4 + size])
+            blocks[name.decode("latin-1")] = sections
+        return blocks
+    except struct.error as e:
+        raise ValueError(f"a damaged LabVIEW resource file ({e})") from None
+
+
+def saved_with(data):
+    """The LabVIEW version a VI or control was saved in, (major, minor), and whether it separates its
+    compiled code: from LVSR, whose first word is the version (0x23008000 is 23.0) and whose third
+    holds SourceOnly (bit 10)."""
+    lvsr = rsrc_blocks(data)["LVSR"][0]
+    version, _, flags = struct.unpack_from(">III", lvsr)
+    return (int(f"{version >> 24:x}"), (version >> 20) & 0xF), bool(flags & 0x400)
+
+
 def link_paths(data):
-    """The paths a LabVIEW file's link tables record for what it links to (subVIs, typedefs, libraries):
-    (absolute?, components) for each."""
+    """The paths a LabVIEW file's link tables (LIvi, LIfp, LIbd: its subVIs, typedefs, libraries) record:
+    (absolute?, components) for each. Paths elsewhere in the file (path constants and defaults) aren't
+    links."""
+    try:
+        blocks = rsrc_blocks(data)
+    except ValueError:
+        return []
     paths = []
-    for m in re.finditer(re.escape(PATH_RECORD), data):
-        start = m.end() + 4
-        length = int.from_bytes(data[m.end():start], "big")
-        body = data[start:start + length]
-        if length < 4 or len(body) != length:
-            continue
-        kind, count = int.from_bytes(body[:2], "big"), int.from_bytes(body[2:4], "big")
-        parts, i = [], 4
-        while len(parts) < count and i < length and i + 1 + body[i] <= length:
-            parts.append(body[i + 1:i + 1 + body[i]].decode("latin-1"))
-            i += 1 + body[i]
-        if i == length and len(parts) == count:
-            paths.append((kind == 0, parts))
+    for table in [s for name in ("LIvi", "LIfp", "LIbd") for s in blocks.get(name, [])]:
+        for m in re.finditer(re.escape(PATH_RECORD), table):
+            start = m.end() + 4
+            length = int.from_bytes(table[m.end():start], "big")
+            body = table[start:start + length]
+            if length < 4 or len(body) != length:
+                continue
+            kind, count = int.from_bytes(body[:2], "big"), int.from_bytes(body[2:4], "big")
+            parts, i = [], 4
+            while len(parts) < count and i < length and i + 1 + body[i] <= length:
+                parts.append(body[i + 1:i + 1 + body[i]].decode("latin-1"))
+                i += 1 + body[i]
+            if i == length and len(parts) == count:
+                paths.append((kind == 0, parts))
     return paths
+
+
+def resolve_link(absolute, parts, caller, roots):
+    """The repository paths a link recorded in caller can name: under each add-on's folder for a symbolic
+    one (<vilib>: roots["<vilib>"]), else from caller, each leading empty component a level up (the first
+    one to caller's folder). None for an absolute path or a symbolic folder the repository doesn't have."""
+    if not parts:
+        return []
+    if parts[0].startswith("<"):
+        return ["/".join([root, *parts[1:]]) for root in roots.get(parts[0], [])]
+    if absolute:
+        return []
+    folder, i = caller.split("/"), 0
+    while i < len(parts) and parts[i] == "":
+        folder.pop()
+        i += 1
+    return ["/".join(folder + parts[i:])]
 
 
 def absolute_links(path):
@@ -406,17 +465,15 @@ def findings(c, lvkit, changes):
                                   f"({links[0]}{', ...' if len(links) > 1 else ''}), which other machines don't "
                                   f"have: save it where LabVIEW loads the add-on from, so it links them "
                                   f"through <vilib>"])
-    status, out, _ = lvkit.run("describe", after, "--format", "json")
     try:
-        properties = json.loads(out).get("properties") or {} if status in (0, 3) else {}
-    except (ValueError, AttributeError):
-        properties = {}
-    version, kind = str(properties.get("lv_version") or ""), properties.get("kind") or {}
+        version, separate = saved_with(after.read_bytes())
+    except (ValueError, KeyError, IndexError, struct.error):
+        version, separate = None, None
     wanted = requested_version(after, lvkit.head_tree)
-    if version and wanted and version_key(version) > version_key(wanted[0]):
-        notes.append(["version", f"saved in LabVIEW {'.'.join(map(str, version_key(version)))}, newer than the "
+    if version and wanted and version > version_key(wanted[0]):
+        notes.append(["version", f"saved in LabVIEW {version[0]}.{version[1]}, newer than the "
                                  f"{wanted[0]} {wanted[1]} asks for"])
-    if kind.get("source_only") is False:
+    if separate is False:
         notes.append(["compiled", "keeps its compiled code: separate it from the source (VI Properties » General) "
                                   "so LabVIEW saves it in the version .lvversion asks for"])
     if c.change != "added" and any(ch.get("kind") == "connector_pane" for ch in changes):
