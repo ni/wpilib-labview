@@ -80,9 +80,31 @@ extern "C" int32 LV_CTREPhoenixGetAttribute(void *hdl, int32 id, void *ptr) {
 	return mgNotSupported;
 }
 
+extern "C" int32 LV_CTREGetSignal(uint32_t count, const void *signals, void *values, const char *network,
+		uint8_t waitForUpdate, double timeoutSeconds) {
+	(void)count;
+	(void)signals;
+	(void)values;
+	(void)network;
+	(void)waitForUpdate;
+	(void)timeoutSeconds;
+	return FEATURE_NOT_SUPPORTED;
+}
+
+extern "C" int32 LV_CTRESetUpdateFrequencyForAll(int32 context, const void *signals, uint32_t count,
+		double frequencyHz, double timeoutSeconds) {
+	(void)context;
+	(void)signals;
+	(void)count;
+	(void)frequencyHz;
+	(void)timeoutSeconds;
+	return FEATURE_NOT_SUPPORTED;
+}
+
 #else
 
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
@@ -114,13 +136,65 @@ typedef int (*SerializeBoolFn)(int spn, bool value, char **str);
 typedef int (*DeserializeDoubleFn)(int spn, const char *str, uint32_t strlen, double *val);
 typedef int (*DeserializeIntFn)(int spn, const char *str, uint32_t strlen, int *val);
 typedef int (*DeserializeBoolFn)(int spn, const char *str, uint32_t strlen, bool *val);
-typedef void (*FreeMemoryFn)(char *str);
+typedef int (*FreeMemoryFn)(char *str);
 typedef int (*RequestFollowerFn)(const char *canbus, uint32_t ecuEncoding, double updateFrequency, int LeaderID,
 		int MotorAlignment);
+
+// c_ctre_phoenix6_get_signal's signal and result (SignalValues and ReturnValues in phoenix6's
+// phoenix_native.py, whose field names these use apart from case: check_ctre_wrappers.py compares them)
+struct CTRESignal {
+	const char *network;
+	uint32_t deviceHash;
+	uint32_t spn;
+};
+struct CTRESignalValue {
+	double outValue;
+	uint32_t unitsKey;
+	const char *units;
+	double hwTimestampSeconds;
+	double swTimestampSeconds;
+	double ecuTimestampSeconds;
+	int error;
+};
+// ctypes lays them out naturally; every target the shim builds them for is 64-bit
+static_assert(sizeof(void *) == 8, "CTRESignal and CTRESignalValue are laid out for 64-bit targets");
+static_assert(offsetof(CTRESignal, deviceHash) == 8 && offsetof(CTRESignal, spn) == 12 && sizeof(CTRESignal) == 16,
+		"CTRESignal must be laid out as phoenix6's SignalValues");
+static_assert(offsetof(CTRESignalValue, unitsKey) == 8 && offsetof(CTRESignalValue, units) == 16 &&
+				offsetof(CTRESignalValue, hwTimestampSeconds) == 24 &&
+				offsetof(CTRESignalValue, swTimestampSeconds) == 32 &&
+				offsetof(CTRESignalValue, ecuTimestampSeconds) == 40 && offsetof(CTRESignalValue, error) == 48 &&
+				sizeof(CTRESignalValue) == 56,
+		"CTRESignalValue must be laid out as phoenix6's ReturnValues");
+typedef int (*GetSignalsFn)(size_t count, const CTRESignal *signals, CTRESignalValue *values, bool waitForUpdate,
+		double timeoutSeconds);
+typedef int (*SetUpdateFrequencyForAllFn)(int context, const CTRESignal *signals, size_t count, double frequencyHz,
+		double timeoutSeconds);
+
+// The clusters c_ctre_phoenix6_get_signal.vi passes for them, which can't hold the CAN bus name
+struct LVSignal {
+	uint32_t deviceHash;
+	uint32_t spn;
+};
+struct LVSignalValue {
+	double value;
+	uint8_t units[10];
+	double swTimestampSeconds;
+	double hwTimestampSeconds;
+	double ecuTimestampSeconds;
+	int32_t error;
+};
+// c_ctre_phoenix6_SetUpdateFrequencyForAll.vi's signal: the CAN bus name as a LabVIEW string
+struct LVNetworkSignal {
+	LStrHandle network;
+	LVSignal signal;
+};
 
 struct CTREApi {
 	bool loaded;
 	GetSignalFn getSignal;
+	GetSignalsFn getSignals;
+	SetUpdateFrequencyForAllFn setUpdateFrequencyForAll;
 	GetConfigsFn getConfigs;
 	SetConfigsFn setConfigs;
 	SerializeDoubleFn serializeDouble;
@@ -200,6 +274,12 @@ static const CTREApi &Api() {
 				Symbol(lib, "c_ctre_phoenix6_deserialize_bool", a.deserializeBool) &&
 				Symbol(lib, "c_ctre_phoenix6_free_memory", a.freeMemory) &&
 				Symbol(lib, "c_ctre_phoenix6_RequestControlFollower", a.requestFollower);
+		// LV_CTREGetSignal and LV_CTRESetUpdateFrequencyForAll check their own, so a CTRE without one of
+		// them doesn't stop the property nodes, nor the other
+		if(lib) {
+			Symbol(lib, "c_ctre_phoenix6_get_signal", a.getSignals);
+			Symbol(lib, "c_ctre_phoenix6_SetUpdateFrequencyForAll", a.setUpdateFrequencyForAll);
+		}
 		if(!a.loaded)
 			DbgPrintf("FRC_CTRELibLV: can't load %s next to this library", kCTRELibrary);
 		return a;
@@ -466,6 +546,60 @@ extern "C" int32 LV_CTREPhoenixOpen(const char *network, uint32_t deviceHash, ui
 extern "C" int32 LV_CTREPhoenixClose(uintptr_t session) {
 	free(reinterpret_cast<CTREDevice *>(session));
 	return mgNoErr;
+}
+
+// c_ctre_phoenix6_get_signal for c_ctre_phoenix6_get_signal.vi, which every getter VI calls: CTRE's
+// signals carry the CAN bus name as a pointer, so the VI passes it once. The VI passes one signal and one
+// result, not arrays, so a count above 1 is refused. Returns CTRE's status, or a Phoenix 6 status code when
+// it can't call CTRE.
+extern "C" int32 LV_CTREGetSignal(uint32_t count, const LVSignal *signals, LVSignalValue *values,
+		const char *network, uint8_t waitForUpdate, double timeoutSeconds) {
+	if(!signals || !values || !network || count > 1)
+		return INVALID_PARAM_VALUE;
+	const CTREApi &api = Api();
+	if(!api.getSignals)
+		return LIBRARY_COULD_NOT_BE_LOADED;
+	CTRESignal in = {network, signals->deviceHash, signals->spn};
+	CTRESignalValue out = {};
+	int status = api.getSignals(count, &in, &out, waitForUpdate != 0, timeoutSeconds);
+	if(count) {
+		values->value = out.outValue;
+		memset(values->units, 0, sizeof values->units);
+		if(out.units)
+			strncpy(reinterpret_cast<char *>(values->units), out.units, sizeof values->units);
+		values->swTimestampSeconds = out.swTimestampSeconds;
+		values->hwTimestampSeconds = out.hwTimestampSeconds;
+		values->ecuTimestampSeconds = out.ecuTimestampSeconds;
+		values->error = out.error;
+	}
+	return status;
+}
+
+// c_ctre_phoenix6_SetUpdateFrequencyForAll for c_ctre_phoenix6_SetUpdateFrequencyForAll.vi, whose
+// signal holds the CAN bus name as a LabVIEW string. The VI passes one signal, not an array, so a count
+// above 1 is refused. Returns CTRE's status, or a Phoenix 6 status code when it can't call CTRE.
+extern "C" int32 LV_CTRESetUpdateFrequencyForAll(int32 context, const LVNetworkSignal *signals, uint32_t count,
+		double frequencyHz, double timeoutSeconds) {
+	if(!signals || count > 1)
+		return INVALID_PARAM_VALUE;
+	const CTREApi &api = Api();
+	if(!api.setUpdateFrequencyForAll)
+		return LIBRARY_COULD_NOT_BE_LOADED;
+	int32 len = count && signals->network ? LStrLen(*signals->network) : 0;
+	char *name = static_cast<char *>(malloc(static_cast<size_t>(len) + 1));
+	if(!name)
+		return RESOURCE_NOT_AVAILABLE;
+	if(len)
+		memcpy(name, LStrBuf(*signals->network), len);
+	name[len] = '\0';
+	CTRESignal in = {name, 0, 0};
+	if(count) {
+		in.deviceHash = signals->signal.deviceHash;
+		in.spn = signals->signal.spn;
+	}
+	int status = api.setUpdateFrequencyForAll(context, &in, count, frequencyHz, timeoutSeconds);
+	free(name);
+	return status;
 }
 
 extern "C" int32 LV_CTREPhoenixGetAttribute(CTREDevice *hdl, int32 id, void *ptr);

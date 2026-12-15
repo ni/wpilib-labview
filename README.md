@@ -61,7 +61,9 @@ The add-ons call two kinds of native libraries, neither of which is committed he
   [`src/`](src); see [Building](#building). `FRC_CTRELibLV` backs CTRELib's property nodes (the
   `CTREPhoenix` class: open a refnum with `CTREPhoenix Open.vi`): it loads `CTRE_PhoenixTools` from
   the add-on and reads and writes Phoenix 6 configs and status signals, using the SPARK property IDs
-  REVlib's property nodes have.
+  REVlib's property nodes have. It also passes on the CTRE calls whose structs hold the CAN bus name
+  as a pointer, which a LabVIEW cluster can't: `c_ctre_phoenix6_get_signal` (for every getter VI)
+  and `c_ctre_phoenix6_SetUpdateFrequencyForAll`.
 
 Every download, including the headers and libraries the shims build against, is fetched over
 HTTPS with certificate verification and checked against its pinned sha256 before it's used; a
@@ -82,7 +84,9 @@ from its Python wheels (`"wheels"` in `natives.json`): pick the release that WPI
 lists for the WPILib release, and change the wheel URLs: Systemcore's from WPILib's 2027 Python
 index, the desktop ones from [PyPI](https://pypi.org/project/phoenix6/#files). Then run
 `python scripts/ctre_spns.py`, which updates the Phoenix 6 signal numbers `FRC_CTRELibLV` uses
-(`--check` reports whether they're current).
+(`--check` reports whether they're current), and `python scripts/check_ctre_wrappers.py` (needs
+`pip install lvkit`), which checks every CTRELib call into CTRE's C API against the new release's
+declarations.
 
 To release, run the **Build** workflow on `main` with **Release** checked (Actions » Build » Run
 workflow). It tags the commit `v<wpilibVersion>`, or `v<wpilibVersion>.<n>` if that WPILib version

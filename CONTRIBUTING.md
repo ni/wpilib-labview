@@ -51,6 +51,15 @@ Each pull request's VI review checks the VIs and controls it adds or changes aga
   Windows). It also runs `scripts/check_repo.py`, which checks the repository rules CI enforces.
 - The shim libraries in `src/` have no automated tests; exercise changes to them on a Systemcore
   robot, and check that each library exports what its `.exports` file lists.
+- `scripts/check_ctre_wrappers.py` (CI runs it before building; needs `pip install lvkit`) reads
+  every Call Library Function Node in CTRELib with lvkit and checks it against CTRE's declaration of
+  the function in the pinned phoenix6 wheel, or for `FRC_CTRELibLV` against the functions its C++
+  source defines: library, convention, and each parameter's type and how it's passed, a cluster
+  member by member. A call that doesn't match can hang LabVIEW or corrupt its memory. Parameters
+  that point at pointers, or pass an address the VI got elsewhere, aren't checked; run those calls
+  against CTRE's simulation build, which the Windows archive ships. It also checks the CTRE
+  functions the shim's C++ looks up, as its typedefs and structures declare them, against the wheel,
+  so a Phoenix 6 upgrade that changes one fails.
 - Test changes to the APIs on a Systemcore robot with a project created from the
   FRC robot project template.
 
