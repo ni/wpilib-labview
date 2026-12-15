@@ -489,27 +489,27 @@ enum CTREPropIDs {
     CONFIG_SENSOR_PHASE = 2455,
     CONFIG_QUADRATURE_EDGES_PER_ROTATION = 2456,
     CONFIG_ABSOLUTE_SENSOR_DISCONTINUITY_POINT = 2457,
-    CANDI_PWM2_VELOCITY = 2595,
-    TALON_FXS_5_V_RAIL_VOLTAGE = 2597,
-    TALON_FXS_GADGETEER_G3 = 2598,
-    CANDI_QUAD_VELOCITY = 2605,
-    CONFIG_PWM1_ABSOLUTE_SENSOR_OFFSET = 2606,
-    CONFIG_PWM1_ABSOLUTE_SENSOR_DISCONTINUITY_POINT = 2607,
-    CONFIG_PWM1_SENSOR_DIRECTION = 2608,
-    CONFIG_PWM2_ABSOLUTE_SENSOR_OFFSET = 2610,
-    CONFIG_PWM2_ABSOLUTE_SENSOR_DISCONTINUITY_POINT = 2611,
-    CONFIG_PWM2_SENSOR_DIRECTION = 2612,
-    CONFIG_QUAD_SENSOR_DIRECTION = 2614,
-    CANDI_SET_QUAD_POSITION = 2616,
-    CONFIG_S1_CLOSE_STATE = 2617,
-    CONFIG_S2_CLOSE_STATE = 2618,
-    CANDI_S1_CLOSED = 2619,
-    CANDI_S2_CLOSED = 2620,
-    CONFIG_BRUSHED_MOTOR_WIRING = 2626,
-    PRO_GADGETEER_QUAD_RAW_QUADRATURE_POSITION = 2633,
-    PRO_GADGETEER_QUAD_RAW_QUADRATURE_VELOCITY = 2634,
-    PRO_GADGETEER_PWM_RAW_PWM_POSITION = 2635,
-    PRO_GADGETEER_PWM_RAW_PWM_VELOCITY = 2636,
+    CANDI_PWM2_VELOCITY = 2599,
+    TALON_FXS_5_V_RAIL_VOLTAGE = 2601,
+    TALON_FXS_GADGETEER_G3 = 2602,
+    CANDI_QUAD_VELOCITY = 2609,
+    CONFIG_PWM1_ABSOLUTE_SENSOR_OFFSET = 2610,
+    CONFIG_PWM1_ABSOLUTE_SENSOR_DISCONTINUITY_POINT = 2611,
+    CONFIG_PWM1_SENSOR_DIRECTION = 2612,
+    CONFIG_PWM2_ABSOLUTE_SENSOR_OFFSET = 2614,
+    CONFIG_PWM2_ABSOLUTE_SENSOR_DISCONTINUITY_POINT = 2615,
+    CONFIG_PWM2_SENSOR_DIRECTION = 2616,
+    CONFIG_QUAD_SENSOR_DIRECTION = 2618,
+    CANDI_SET_QUAD_POSITION = 2620,
+    CONFIG_S1_CLOSE_STATE = 2621,
+    CONFIG_S2_CLOSE_STATE = 2622,
+    CANDI_S1_CLOSED = 2623,
+    CANDI_S2_CLOSED = 2624,
+    CONFIG_BRUSHED_MOTOR_WIRING = 2630,
+    PRO_GADGETEER_QUAD_RAW_QUADRATURE_POSITION = 2637,
+    PRO_GADGETEER_QUAD_RAW_QUADRATURE_VELOCITY = 2638,
+    PRO_GADGETEER_PWM_RAW_PWM_POSITION = 2639,
+    PRO_GADGETEER_PWM_RAW_PWM_VELOCITY = 2640,
     CANDLE_GENERAL_SUPPLY_VOLTAGE = 2647,
     CANDLE_GENERAL_FIVE_V_RAIL_VOLTAGE = 2648,
     CANDLE_GENERAL_OUTPUT_CURRENT = 2649,
@@ -700,8 +700,14 @@ enum CTREPropIDs {
     FAULT_TALONFX_ROTOR_FAULT2 = 10148,
     STICKY_FAULT_TALONFX_ROTOR_FAULT2 = 10149,
     CLEAR_STICKY_FAULT_TALONFX_ROTOR_FAULT2 = 10150
-    }
+    };
 
+// The LabVIEW type of each property below, as REV numbers them
+static const c_REVLib_ParameterType kUnused = c_REVLib_kUnused;
+static const c_REVLib_ParameterType kInt32 = c_REVLib_kInt32;
+static const c_REVLib_ParameterType kUint32 = c_REVLib_kUint32;
+static const c_REVLib_ParameterType kFloat32 = c_REVLib_kFloat32;
+static const c_REVLib_ParameterType kBool = c_REVLib_kBool;
 
     struct private_parameter_table_entry_t {
     c_Spark_ConfigParameter id;
@@ -761,8 +767,8 @@ private_parameter_table_entry_t paramInfo[] = {
         {c_Spark_kV_3, kFloat32, 0x00000000},
         {c_Spark_kIZone_3, kFloat32, 0x00000000},
         {c_Spark_kDFilter_3, kFloat32, 0x00000000},
-        {c_Spark_kOutputMin_3, kFloat32, 0xbf800000},
-        {c_Spark_kOutputMax_3, kFloat32, 0x3f800000},
+        {c_Spark_kOutputMin_3, kFloat32, CONFIG_PEAK_REVERSE_DC}, // like slots 0-2
+        {c_Spark_kOutputMax_3, kFloat32, CONFIG_PEAK_FORWARD_DC},
 
 
 
@@ -868,7 +874,7 @@ private_parameter_table_entry_t paramInfo[] = {
         {c_Spark_kNumParameters, kUint32, 0}, // ***
         {c_Spark_kUnused, kUnused, 0},
         {c_Spark_kUnused, kUnused, 0},
-        {c_Spark_kDutyCycleInverted, kBool, CONFIG_INVERTED}, // *** absolute 
+        {c_Spark_kDutyCycleInverted, kBool, 0}, // *** absolute; CONFIG_INVERTED is the motor's direction
         {c_Spark_kUnused, kUnused, 0},
         {c_Spark_kDutyCycleAverageDepth, kUint32, 0}, // ***
         {c_Spark_kUnused, kUnused, 0},

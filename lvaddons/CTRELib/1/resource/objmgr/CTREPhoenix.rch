@@ -9,7 +9,7 @@ matchExact: strict
 menuSelect: yes
 setFunction: LV_CTREPhoenixSetAttribute
 getFunction: LV_CTREPhoenixGetAttribute
-library: libFRC_CTRELibLV.so
+library: FRC_CTRELibLV.*
 termName: "CTREPhoenix Session"
 sourcePalette: "<vilib>:\CTRELibDriver\VIs\TalonFX_open.vi"
 cleanup: idle

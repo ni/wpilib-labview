@@ -1,3 +1,6 @@
 [win32U, win64U, linuxU]
-LV_CTRETalonGetAttribute
-LV_CTRETalonSetAttribute
+LV_CTREPhoenixGetAttribute
+LV_CTREPhoenixSetAttribute
+LV_CTREPhoenixOpen
+LV_CTREPhoenixClose
+LV_CTREStackCallback
