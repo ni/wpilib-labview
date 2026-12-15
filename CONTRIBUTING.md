@@ -60,6 +60,23 @@ Each pull request's VI review checks the VIs and controls it adds or changes aga
   against CTRE's simulation build, which the Windows archive ships. It also checks the CTRE
   functions the shim's C++ looks up, as its typedefs and structures declare them, against the wheel,
   so a Phoenix 6 upgrade that changes one fails.
+- `tests/CTRELib/Run CTRELib Tests.vi` runs CTRELib against CTRE's simulated devices in LabVIEW on
+  Windows x64, where the add-on ships the simulation build of `CTRE_PhoenixTools` (point LabVIEW at
+  this repository's `lvaddons`, with the native libraries fetched and the shims built, see Getting
+  Started). It runs `Test <device>.vi` for the Talon FX, Talon FXS, CANcoder, CANdi, CANdle,
+  CANrange and Pigeon 2 one after another (about a minute and a half), each of which simulates the
+  device, opens it and sets the simulation's inputs, then checks that the getters read back what was
+  simulated, sets and reads back a position and sets the same one again, applies the device's
+  default configuration, and for the Talons sends control requests and checks the simulated motor
+  voltage and control mode. Each also runs `helpers/Test Getters.vi`, which calls every getter of
+  the device that `tests/CTRELib/getters.csv` lists through VI Server and checks it returns without
+  error. `python scripts/ctre_test_getters.py` writes `getters.csv` from the getter VIs and the
+  pinned phoenix6 wheel (CI runs it with `--check`), so adding or removing a getter, or a Phoenix 6
+  release that moves a signal, needs only that, not changes to the test VIs. A Talon's differential
+  and averaged signals report CTRE's RX timeout (-1003) without a differential mechanism, which
+  `getters.csv` allows. `passed` says whether every check passed; `failures` lists the ones that
+  didn't, `results` all of them. Run it from a fresh LabVIEW: a VI that hangs in CTRE's library can
+  only be stopped by quitting LabVIEW. The tests aren't part of the add-ons.
 - Test changes to the APIs on a Systemcore robot with a project created from the
   FRC robot project template.
 
