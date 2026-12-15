@@ -395,12 +395,38 @@ push_deploy() {
     if [ -n "$new_addons" ] && [ "$new_addons" != "$old_addons" ]; then
         set -- "$@" "--force-with-lease=$ADDONS_REF:$old_addons" "$new_addons:$ADDONS_REF"
     fi
-    if [ $# -eq 0 ]; then
-        say "The robot already runs this deploy; nothing to do"
-        tool "RESULT UP_TO_DATE"
-        exit 4
-    fi
+    [ $# -gt 0 ] || start_if_stopped
     send_push "Deploying to $HOST..." "$@"
+}
+
+# The robot already has this deploy, so there's nothing to send; start its program if it was stopped
+# (systemcore-deploy stop, or it failed). Robots without the status command (systemcore-labview
+# before 0.0.548) and robots whose robot program isn't LabVIEW's only get told.
+start_if_stopped() {
+    msg="The robot already runs this deploy; nothing to do"
+    if eval "$ssh_cmd \"lvdeploy@$connect\" status" > "$TMP/status.out" 2> "$TMP/status.err"; then
+        state=$(sed -n 's/^robot\.service: //p' "$TMP/status.out" | tr -d '\r')
+        command=$(sed -n 's/^robotCommand: //p' "$TMP/status.out" | tr -d '\r')
+        case $state in
+            active | activating | reloading | "") ;;
+            *)
+                case $command in
+                    LabVIEW*)
+                        say "The robot already has this deploy, but its program isn't running ($state); starting it..."
+                        eval "$ssh_cmd \"lvdeploy@$connect\" start" > "$TMP/start.out" 2>&1 ||
+                            { sed 's/^/robot: /' "$TMP/start.out"; fail START_FAILED "can't start the robot program on $HOST"; }
+                        sed 's/^/robot: /' "$TMP/start.out"
+                        tool "RESULT STARTED"
+                        exit 0
+                        ;;
+                esac
+                msg="The robot already has this deploy, but its robot program ($command) isn't LabVIEW's, so it wasn't started"
+                ;;
+        esac
+    fi
+    say "$msg"
+    tool "RESULT UP_TO_DATE"
+    exit 4
 }
 
 # send_push MESSAGE REFSPEC...: push to the robot's deploy repository and report what its

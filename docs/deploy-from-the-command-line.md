@@ -187,6 +187,8 @@ add-ons aren't sent again, so naming them on every deploy costs little.
 something your branch doesn't have, it stops and lists both sides; `--resolve robot` or `--resolve
 mine` then keeps one side as above. `--resolve merge` rebases your commits onto the robot's version
 when they're all on your computer alone, and merges otherwise, or when a rebase stops partway.
+When the robot already has exactly this deploy, there's nothing to send: if its program was stopped
+(with `stop`, or because it failed), `deploy` starts it again.
 
 ## History and rollback
 
@@ -329,11 +331,11 @@ The robot needs systemcore-labview 0.0.548 or later for these commands.
 
 | Code | Meaning |
 |---|---|
-| 0 | Done; for `deploy`, the robot runs the new program. |
+| 0 | Done; for `deploy`, the robot runs the new program, or (`RESULT STARTED`) it already had this deploy and its stopped program was started. |
 | 1 | Error; the output says what went wrong. |
 | 2 | The robot rejected the deploy because the entry VI is broken; the previous program keeps running. |
 | 3 | Deployed with a warning. |
-| 4 | Nothing to deploy: the robot already runs this commit. |
+| 4 | Nothing to deploy: the robot already runs this commit, and its program is running. |
 | 10 | A choice is needed: rerun with `--resolve`. |
 
 ## How it works
