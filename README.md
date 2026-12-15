@@ -87,7 +87,9 @@ index, the desktop ones from [PyPI](https://pypi.org/project/phoenix6/#files). T
 `python scripts/ctre_spns.py`, which updates the Phoenix 6 signal numbers `FRC_CTRELibLV` uses
 (`--check` reports whether they're current), and `python scripts/check_ctre_wrappers.py` (needs
 `pip install lvkit`), which checks every CTRELib call into CTRE's C API against the new release's
-declarations.
+declarations. `python scripts/ctre_test_getters.py` updates which devices each CTRELib getter belongs
+to for the tests (run it too after adding or removing a getter); then run `tests/CTRELib/Run CTRELib
+Tests.vi` (see [CONTRIBUTING](CONTRIBUTING.md#testing)) against the new release's simulation build.
 
 To release, run the **Build** workflow on `main` with **Release** checked (Actions » Build » Run
 workflow). It tags the commit `v<wpilibVersion>`, or `v<wpilibVersion>.<n>` if that WPILib version
