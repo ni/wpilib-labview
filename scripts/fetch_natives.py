@@ -2,7 +2,8 @@
 """Download the pinned artifacts in natives.json: native libraries for the add-ons, and the
 headers and libraries that the shim libraries (src/) build against.
 
-Every artifact is a Maven zip from WPILib or REV, fetched over HTTPS with certificate
+Every artifact is a Maven zip from WPILib or REV, or a Python wheel ("wheels": vendors that publish
+their native libraries that way, such as CTRE's phoenix6), fetched over HTTPS with certificate
 verification and checked against the sha256 in natives.json before anything is extracted. A
 mismatch deletes the download and stops.
 
@@ -100,6 +101,63 @@ def verified_zip(manifest, art, classifier):
     return zpath
 
 
+def verified_file(url, dest, expected, label):
+    """A file downloaded if needed and checked against its pinned sha256."""
+    if not expected:
+        sys.exit(f"{label}: no sha256 in natives.json; run --update-hashes")
+    path = download(url, dest)
+    actual = sha256(path)
+    if actual != expected:
+        path.unlink()
+        sys.exit(f"{label}: sha256 {actual} doesn't match natives.json ({expected})")
+    return path
+
+
+def wheel_cache(wheel, url):
+    return CACHE / "wheels" / wheel["name"] / url.rsplit("/", 1)[-1]
+
+
+def notice_cache(wheel, name, url):
+    """A pinned notice's download, kept per URL so pinning another revision downloads it again."""
+    return CACHE / "wheels" / wheel["name"] / "notices" / hashlib.sha256(url.encode()).hexdigest()[:16] / name
+
+
+def library_file(platform, name):
+    """A library's file name on a platform: CTRE_PhoenixTools.dll, libCTRE_PhoenixTools.so, ..."""
+    if platform.startswith("windows"):
+        return f"{name}.dll"
+    return f"lib{name}.dylib" if platform.startswith("osx") else f"lib{name}.so"
+
+
+def fetch_wheel(wheel, platform, lvaddons):
+    """The wheel's libraries for a platform into the add-on's resource folder, each under the name
+    the VIs load ("libraries", or "platform_libraries" for a platform: name -> file in the wheel),
+    and its pinned notices into resource/notices/<name>/."""
+    info = wheel["files"][platform]
+    label = f"{wheel['name']} {wheel['version']} {platform}"
+    path = verified_file(info["url"], wheel_cache(wheel, info["url"]), info.get("sha256"), label)
+    resource = lvaddons / wheel["addon"] / "1" / "resource"
+    resource.mkdir(parents=True, exist_ok=True)
+    libraries = wheel.get("platform_libraries", {}).get(platform, wheel["libraries"])
+    with zipfile.ZipFile(path) as z:
+        members = {basename(n): n for n in z.namelist() if not n.endswith("/")}
+        for name, source in libraries.items():
+            member = members.get(library_file(platform, source))
+            if not member:
+                sys.exit(f"{label}: no {library_file(platform, source)} in {path.name}")
+            safe_member(member)
+            target = resource / library_file(platform, name)
+            target.write_bytes(z.read(member))
+            print(f"  {wheel['addon']}/1/resource/{target.name}"
+                  + (f"  (the wheel's {basename(member)})" if source != name else ""))
+    notices = resource / "notices" / wheel["name"]
+    for name, notice in wheel.get("notices", {}).items():
+        src = verified_file(notice["url"], notice_cache(wheel, name, notice["url"]), notice.get("sha256"),
+                            f"{wheel['name']} notice {name}")
+        notices.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, notices / name)
+
+
 def basename(name):
     return name.rsplit("/", 1)[-1]
 
@@ -124,6 +182,9 @@ def safe_member(name):
 def fetch(manifest, platform, lvaddons):
     if platform not in manifest["platforms"]:
         sys.exit(f"unknown platform {platform}; expected one of {manifest['platforms']}")
+    for wheel in manifest.get("wheels", []):
+        if platform in wheel["files"]:
+            fetch_wheel(wheel, platform, lvaddons)
     for art in manifest["artifacts"]:
         if platform not in art["platforms"]:
             continue
@@ -182,6 +243,11 @@ def clean(lvaddons):
 def update_hashes(manifest):
     for art in manifest["artifacts"]:
         art["sha256"] = {c: sha256(cached_zip(manifest, art, c)) for c in classifiers(art)}
+    for wheel in manifest.get("wheels", []):
+        for info in wheel["files"].values():
+            info["sha256"] = sha256(download(info["url"], wheel_cache(wheel, info["url"])))
+        for name, notice in wheel.get("notices", {}).items():
+            notice["sha256"] = sha256(download(notice["url"], notice_cache(wheel, name, notice["url"])))
     MANIFEST.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"updated {MANIFEST.name}")
 

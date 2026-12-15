@@ -1,0 +1,133 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 1300px;
+  margin: 0 auto;
+  padding: 1rem 1.5rem 3rem;
+}
+
+nav,
+.meta {
+  color: GrayText;
+}
+
+.note {
+  border-left: 4px solid #d4a72c;
+  padding: 0.4rem 0.8rem;
+  background: #d4a72c1a;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.35rem 0.6rem;
+  border-bottom: 1px solid #8884;
+}
+
+td.n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.path {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.old,
+.problem {
+  color: GrayText;
+}
+
+.failed td:nth-child(2),
+.problem {
+  color: #cf222e;
+}
+
+@media (prefers-color-scheme: dark) {
+  .failed td:nth-child(2),
+  .problem {
+    color: #ff7b72;
+  }
+}
+
+.health,
+.look {
+  color: GrayText;
+  font-size: 0.9em;
+}
+
+details ul {
+  margin: 0.3rem 0;
+  padding-left: 1.2rem;
+  font-family: system-ui, sans-serif;
+}
+
+.sym {
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+/* A viewer page: a bar above lvkit's view, or its front panels one above the other */
+body.viewer {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+body.viewer header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  align-items: center;
+  padding: 0.4rem 1rem;
+  border-bottom: 1px solid #8884;
+}
+
+body.viewer header .path {
+  flex: 1;
+  min-width: 12rem;
+}
+
+body.viewer section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+body.viewer section + section {
+  border-top: 1px solid #8884;
+}
+
+body.viewer h2 {
+  margin: 0;
+  padding: 0.2rem 1rem;
+  font-size: 0.95em;
+}
+
+body.viewer h2 a {
+  font-weight: normal;
+  margin-left: 0.6rem;
+}
+
+body.viewer iframe {
+  flex: 1;
+  width: 100%;
+  border: 0;
+}

@@ -97,3 +97,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## CTR Electronics Phoenix 6
+
+`CTRE_PhoenixTools` (in the desktop archives, `CTRE_PhoenixTools_Sim` under that name and the
+`CTRE_Sim*` device simulation libraries), from CTRE's `phoenix6` Python package: the Systemcore
+build from WPILib's Python package index (<https://wpilib.jfrog.io>), the desktop builds from
+PyPI (<https://pypi.org/project/phoenix6/>).
+
+These libraries are not open source. They are the property of Cross The Road Electronics LLC and
+are licensed under CTRE's End User License Agreement, which each archive carries in
+`lvaddons/CTRELib/1/resource/notices/phoenix6/CTRE_LICENSE.txt`
+(<https://github.com/CrossTheRoadElec/Phoenix-Releases/blob/master/CTRE_LICENSE.txt>). They are
+included by arrangement with CTRE.

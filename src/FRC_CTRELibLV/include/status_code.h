@@ -1,11 +1,11 @@
-"""
+/*
 Contains the status codes reported by APIs.
 
 Copyright (C) Cross The Road Electronics.  All rights reserved.
 License information can be found in CTRE_LICENSE.txt
 For support and suggestions contact support@ctr-electronics.com or file
 an issue tracker at https://github.com/CrossTheRoadElec/Phoenix-Releases
-"""
+*/
 
 // built from python files in Dec 26, 26.3.1
 
@@ -104,16 +104,11 @@ enum CTREStatusCode {
     GENERAL_ERROR = -1100, //    General Error Occurred.
     SIG_NOT_UPDATED = -1200, //    No new response to update signal.
     NOT_ALL_PID_VALUES_UPDATED = -1201, //    NotAllPIDValuesUpdated
-    GEN_PORT_ERROR = -1300
-    GEN_PORT_ERROR
-    PORT_MODULE_TYPE_MISMATCH = -1301
-    PORT_MODULE_TYPE_MISMATCH
-    GEN_MODULE_ERROR = -1400
-    GEN_MODULE_ERROR
-    MODULE_NOT_INIT_SET_ERROR = -1401
-    MODULE_NOT_INIT_SET_ERROR
-    MODULE_NOT_INIT_GET_ERROR = -1402
-    MODULE_NOT_INIT_GET_ERROR
+    GEN_PORT_ERROR = -1300, //    GEN_PORT_ERROR
+    PORT_MODULE_TYPE_MISMATCH = -1301, //    PORT_MODULE_TYPE_MISMATCH
+    GEN_MODULE_ERROR = -1400, //    GEN_MODULE_ERROR
+    MODULE_NOT_INIT_SET_ERROR = -1401, //    MODULE_NOT_INIT_SET_ERROR
+    MODULE_NOT_INIT_GET_ERROR = -1402, //    MODULE_NOT_INIT_GET_ERROR
     WHEEL_RADIUS_TOO_SMALL = -1500, //    Wheel Radius is too small, cannot get distance traveled.
     TICKS_PER_REV_ZERO = -1501, //    Ticks per revolution is 0, cannot get heading.
     DISTANCE_BETWEEN_WHEELS_TOO_SMALL = -1502, //    Distance between wheels is too small, cannot get heading.
@@ -203,7 +198,7 @@ enum CTREStatusCode {
     SIGNAL_NOT_SUPPORTED_OR_MISSING = -10042, //    The requested signal is missing or not supported. Verify that the device    firmware is up-to-date.
     MISSING_SCHEMA = -10043, //    The schema for the logged user signal is invalid or missing. Ensure that the    schema is written before the user signal.
     INVALID_DEVICE_ID = -10044, //    The device ID is invalid. Ensure the device is constructed with a valid ID    (0-62).
-}
+};
 
 
 

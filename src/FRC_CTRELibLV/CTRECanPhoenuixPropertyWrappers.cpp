@@ -15,68 +15,465 @@
 #include <cstdint>
 #include "extcode.h"
 #include "status_code.h"
-#include "FRCpropIDs.h.h"
 // #include "udrefnumexports.h" internal header
 
-// CTRE headers .. if they existm otherwise made up prototypes
+// Property nodes for Phoenix 6 devices (the CTREPhoenix class in resource/objmgr), over CTRE's C API
+// in CTRE_PhoenixTools, which this loads from its own folder: the add-on's resource folder, where the
+// CTRELib VIs load it from too.
+//
+// A VI opens a device with LV_CTREPhoenixOpen (the CAN bus name and the device hash from
+// c_ctre_phoenix6_encode_device, as in DeviceReference.ctl) and registers the session it returns as
+// the property node's refnum. LabVIEW passes that session to LV_CTREPhoenixGetAttribute and
+// LV_CTREPhoenixSetAttribute; LV_CTREPhoenixClose frees it.
+//
+// Properties that are Phoenix 6 configs are read with c_ctre_phoenix6_get_configs and written with
+// c_ctre_phoenix6_set_configs, serialized as the type CTRE uses for the SPN (ctre_config_types.h);
+// the others are status signals, read with c_ctre_phoenix6_get_signal_simplified. A property with no
+// Phoenix 6 equivalent returns mgNotSupported.
 
 
 // parameter IDs, or propertyIDs were adopted from REV since they were implemented first.
 // They are being used as a base class propID, but haven't renamed stuff or abstracted it yet.
 
 
-#if defined(_WIN32) && defined(_M_ARM64)
-
-
-extern "C" int32 LV_CTRETalonSetAttribute(c_Talon_handle hdl, c_Talon_ConfigParameter id, void *ptr) {
-	(void)hdl;
-	(void)id;
-	(void)ptr;
-	return -1;
+// c_ctre_phoenix6_report_error takes a callback that returns the call stack (and crashes without
+// one), which LabVIEW can't create. This returns a callback that returns its param, so a VI passes
+// its call chain as param and this function's result as the callback.
+static const char *ReturnParam(void *param, int skipFrames) {
+	(void)skipFrames;
+	return param ? static_cast<const char *>(param) : "";
 }
 
-extern "C" int32 LV_CTRETalonGetAttribute(c_Talon_handle hdl, c_Talon_ConfigParameter id, void *ptr) {
+extern "C" uintptr_t LV_CTREStackCallback(void) {
+	return reinterpret_cast<uintptr_t>(&ReturnParam);
+}
+
+
+#if defined(_WIN32) && defined(_M_ARM64)
+
+// CTRE doesn't publish Phoenix 6 for Windows arm64
+
+extern "C" int32 LV_CTREPhoenixOpen(const char *network, uint32_t deviceHash, uintptr_t *session) {
+	(void)network;
+	(void)deviceHash;
+	if(session)
+		*session = 0;
+	return mgNotSupported;
+}
+
+extern "C" int32 LV_CTREPhoenixClose(uintptr_t session) {
+	(void)session;
+	return mgNotSupported;
+}
+
+extern "C" int32 LV_CTREPhoenixSetAttribute(void *hdl, int32 id, void *ptr) {
 	(void)hdl;
 	(void)id;
 	(void)ptr;
-	return -1;
+	return mgNotSupported;
+}
+
+extern "C" int32 LV_CTREPhoenixGetAttribute(void *hdl, int32 id, void *ptr) {
+	(void)hdl;
+	(void)id;
+	(void)ptr;
+	return mgNotSupported;
 }
 
 #else
 
-extern "C"
-{
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+#include <rev/CANCommonParameters.h>
+#include <rev/CANSparkParameters.h>
+#include "FRCPropIDs.h"
+#include "ctre_config_types.h"
 
-// used for get property
-struct ReturnValues {
-	double outValue,
-	unsigned int unitsKey,
-	char* units,
-	double hwtimestampSeconds,
-	double swtimestampSeconds,
-	double ecutimestampSeconds,
-	int error;
+static_assert(sizeof(paramInfo) / sizeof(paramInfo[0]) == kDetachedEncoderDeviceID + 1,
+		"paramInfo needs one entry per property ID up to kDetachedEncoderDeviceID");
+
+// Phoenix 6's C API (ctre/phoenix6/networking/interfaces in CTRE's tools headers)
+typedef int (*GetSignalFn)(const char *network, int bWaitForUpdate, double timeoutSeconds, uint32_t num_signals,
+		const uint32_t *device_hashes, const uint32_t *spns, double *values, double *hwTimestampSeconds,
+		double *swTimestampSeconds, double *ecuTimestampSeconds);
+typedef int (*GetConfigsFn)(int context, const char *network, int deviceHash, double timeoutSeconds, char **str,
+		bool useDid);
+typedef int (*SetConfigsFn)(int context, const char *network, int deviceHash, double timeoutSeconds,
+		const char *values, uint32_t value_len, bool futureProofConfigs, bool overrideIfDuplicate, bool useDid);
+typedef int (*SerializeDoubleFn)(int spn, double value, char **str);
+typedef int (*SerializeIntFn)(int spn, int value, char **str);
+typedef int (*SerializeBoolFn)(int spn, bool value, char **str);
+typedef int (*DeserializeDoubleFn)(int spn, const char *str, uint32_t strlen, double *val);
+typedef int (*DeserializeIntFn)(int spn, const char *str, uint32_t strlen, int *val);
+typedef int (*DeserializeBoolFn)(int spn, const char *str, uint32_t strlen, bool *val);
+typedef void (*FreeMemoryFn)(char *str);
+typedef int (*RequestFollowerFn)(const char *canbus, uint32_t ecuEncoding, double updateFrequency, int LeaderID,
+		int MotorAlignment);
+
+struct CTREApi {
+	bool loaded;
+	GetSignalFn getSignal;
+	GetConfigsFn getConfigs;
+	SetConfigsFn setConfigs;
+	SerializeDoubleFn serializeDouble;
+	SerializeIntFn serializeInt;
+	SerializeBoolFn serializeBool;
+	DeserializeDoubleFn deserializeDouble;
+	DeserializeIntFn deserializeInt;
+	DeserializeBoolFn deserializeBool;
+	FreeMemoryFn freeMemory;
+	RequestFollowerFn requestFollower;
+};
+
+#ifdef _WIN32
+static const char kCTRELibrary[] = "CTRE_PhoenixTools.dll";
+#elif defined(__APPLE__)
+static const char kCTRELibrary[] = "libCTRE_PhoenixTools.dylib";
+#else
+static const char kCTRELibrary[] = "libCTRE_PhoenixTools.so";
+#endif
+
+static const double kConfigTimeoutSeconds = 0.1; // CTRE's default for config calls
+static const double kFollowerUpdateHz = 20; // CTRE's default for the Follower request
+
+// CTRE_PhoenixTools from this library's folder
+static void *LoadCTRE() {
+#ifdef _WIN32
+	HMODULE self = NULL;
+	wchar_t path[MAX_PATH + sizeof kCTRELibrary];
+	if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			reinterpret_cast<LPCWSTR>(kCTRELibrary), &self))
+		return NULL;
+	DWORD n = GetModuleFileNameW(self, path, MAX_PATH);
+	wchar_t *slash = n && n < MAX_PATH ? wcsrchr(path, L'\\') : NULL;
+	if(!slash)
+		return NULL;
+	for(size_t i = 0; i < sizeof kCTRELibrary; i++)
+		slash[1 + i] = static_cast<wchar_t>(kCTRELibrary[i]);
+	return LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+#else
+	Dl_info info;
+	if(!dladdr(kCTRELibrary, &info) || !info.dli_fname)
+		return NULL;
+	const char *slash = strrchr(info.dli_fname, '/');
+	size_t dir = slash ? static_cast<size_t>(slash - info.dli_fname) + 1 : 0;
+	char *path = static_cast<char *>(malloc(dir + sizeof kCTRELibrary));
+	if(!path)
+		return NULL;
+	memcpy(path, info.dli_fname, dir);
+	memcpy(path + dir, kCTRELibrary, sizeof kCTRELibrary);
+	void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+	free(path);
+	return lib;
+#endif
+}
+
+template <typename T> static bool Symbol(void *lib, const char *name, T &fn) {
+#ifdef _WIN32
+	fn = reinterpret_cast<T>(GetProcAddress(static_cast<HMODULE>(lib), name));
+#else
+	fn = reinterpret_cast<T>(dlsym(lib, name));
+#endif
+	return fn != NULL;
+}
+
+static const CTREApi &Api() {
+	static const CTREApi api = [] {
+		CTREApi a = {};
+		void *lib = LoadCTRE();
+		a.loaded = lib && Symbol(lib, "c_ctre_phoenix6_get_signal_simplified", a.getSignal) &&
+				Symbol(lib, "c_ctre_phoenix6_get_configs", a.getConfigs) &&
+				Symbol(lib, "c_ctre_phoenix6_set_configs", a.setConfigs) &&
+				Symbol(lib, "c_ctre_phoenix6_serialize_double", a.serializeDouble) &&
+				Symbol(lib, "c_ctre_phoenix6_serialize_int", a.serializeInt) &&
+				Symbol(lib, "c_ctre_phoenix6_serialize_bool", a.serializeBool) &&
+				Symbol(lib, "c_ctre_phoenix6_deserialize_double", a.deserializeDouble) &&
+				Symbol(lib, "c_ctre_phoenix6_deserialize_int", a.deserializeInt) &&
+				Symbol(lib, "c_ctre_phoenix6_deserialize_bool", a.deserializeBool) &&
+				Symbol(lib, "c_ctre_phoenix6_free_memory", a.freeMemory) &&
+				Symbol(lib, "c_ctre_phoenix6_RequestControlFollower", a.requestFollower);
+		if(!a.loaded)
+			DbgPrintf("FRC_CTRELibLV: can't load %s next to this library", kCTRELibrary);
+		return a;
+	}();
+	return api;
+}
+
+// The session behind a CTREPhoenix refnum: one device on one CAN bus
+struct CTREDevice {
+	char network[64];
+	uint32_t hash;
+	followType follow; // the last FollowerModeInfo set, since a device can't report its leader
+};
+
+// CTRE status codes: negative is an error, positive a warning
+static int32 CTREError(int status) {
+	return status < 0 ? status : OK;
+}
+
+static int ConfigType(uint32_t spn) {
+	size_t lo = 0, hi = sizeof kCTREConfigTypes / sizeof kCTREConfigTypes[0];
+	while(lo < hi) {
+		size_t mid = (lo + hi) / 2;
+		if(kCTREConfigTypes[mid].spn < spn)
+			lo = mid + 1;
+		else
+			hi = mid;
 	}
+	return lo < sizeof kCTREConfigTypes / sizeof kCTREConfigTypes[0] && kCTREConfigTypes[lo].spn == spn
+			? kCTREConfigTypes[lo].type : kCTRENotConfig;
+}
 
-// used to identify a property
-struct SignalValues {
-	char* network; // wasn't in prev version, assume canBusName
-	unsigned int devicehash;
-	unsigned int spn;
+// The latest values of up to 16 status signals
+static int32 ReadSignals(const CTREDevice *dev, uint32_t n, const uint32_t *spns, double *values) {
+	const CTREApi &api = Api();
+	if(!api.loaded)
+		return fNotFound;
+	uint32_t hashes[16];
+	double hw[16], sw[16], ecu[16];
+	if(n > 16)
+		return mgArgErr;
+	for(uint32_t i = 0; i < n; i++)
+		hashes[i] = dev->hash;
+	return CTREError(api.getSignal(dev->network, 0, 0, n, hashes, spns, values, hw, sw, ecu));
+}
+
+// The device's configs, fetched once per property read: each get_configs waits for the device, so a
+// cluster of configs (such as PIDF gains) reads them all from one fetch
+struct ConfigSnapshot {
+	char *str = NULL;
+	int status = 0;
+	bool fetched = false;
+	ConfigSnapshot() = default;
+	ConfigSnapshot(const ConfigSnapshot &) = delete;
+	ConfigSnapshot &operator=(const ConfigSnapshot &) = delete;
+	~ConfigSnapshot() {
+		if(str)
+			Api().freeMemory(str);
 	}
+};
 
+static int32 ReadConfig(const CTREDevice *dev, uint32_t spn, int type, double *value, ConfigSnapshot *snap) {
+	const CTREApi &api = Api();
+	if(!api.loaded)
+		return fNotFound;
+	if(!snap->fetched) {
+		snap->status = api.getConfigs(0, dev->network, static_cast<int>(dev->hash), kConfigTimeoutSeconds, &snap->str,
+				false);
+		snap->fetched = true;
+	}
+	int status = snap->status;
+	*value = 0;
+	if(status >= 0 && snap->str) {
+		uint32_t len = static_cast<uint32_t>(strlen(snap->str));
+		int i = 0;
+		bool b = false;
+		switch(type) {
+			case kCTREDouble:
+			status = api.deserializeDouble(static_cast<int>(spn), snap->str, len, value);
+			break;
+			case kCTREInt:
+			status = api.deserializeInt(static_cast<int>(spn), snap->str, len, &i);
+			*value = i;
+			break;
+			default:
+			status = api.deserializeBool(static_cast<int>(spn), snap->str, len, &b);
+			*value = b;
+			break;
+		}
+	}
+	// a config this kind of device doesn't have
+	if(status == NOT_FOUND)
+		return mgNotSupported;
+	return CTREError(status);
+}
 
+// A config, or else a status signal
+static int32 ReadSpn(const CTREDevice *dev, uint32_t spn, double *value, ConfigSnapshot *snap) {
+	int type = ConfigType(spn);
+	if(type != kCTRENotConfig)
+		return ReadConfig(dev, spn, type, value, snap);
+	return ReadSignals(dev, 1, &spn, value);
+}
 
+// A config; status signals are read-only. overrideIfDuplicate sends a value equal to the last one sent
+// again, which actions such as setting the sensor position need (CTRE's set_position does the same)
+static int32 WriteSpn(const CTREDevice *dev, uint32_t spn, double value, bool overrideIfDuplicate = false) {
+	const CTREApi &api = Api();
+	if(!api.loaded)
+		return fNotFound;
+	int type = ConfigType(spn);
+	char *str = NULL;
+	int status;
+	switch(type) {
+		case kCTREDouble:
+		status = api.serializeDouble(static_cast<int>(spn), value, &str);
+		break;
+		case kCTREInt:
+		status = api.serializeInt(static_cast<int>(spn), static_cast<int>(lround(value)), &str);
+		break;
+		case kCTREBool:
+		status = api.serializeBool(static_cast<int>(spn), value != 0, &str);
+		break;
+		default:
+		return mgNotSupported;
+	}
+	if(status >= 0 && str)
+		// Not future-proof: that would set every config this doesn't list back to its default
+		status = api.setConfigs(0, dev->network, static_cast<int>(dev->hash), kConfigTimeoutSeconds, str,
+				static_cast<uint32_t>(strlen(str)), false, overrideIfDuplicate, false);
+	if(str)
+		api.freeMemory(str);
+	return CTREError(status);
+}
 
+static double FromLV(c_REVLib_ParameterType type, const void *ptr) {
+	switch(type) {
+		case kInt32:
+		return *static_cast<const int32 *>(ptr);
+		case kUint32:
+		return *static_cast<const uInt32 *>(ptr);
+		case kFloat32:
+		return *static_cast<const float32 *>(ptr);
+		default:
+		return *static_cast<const LVBoolean *>(ptr) ? 1 : 0;
+	}
+}
 
-extern "C" int32 LV_CTRETAlonSetAttribute(c_Talon_handle hdl, c_Talon_ConfigParameter id, void *ptr) {
+static void ToLV(c_REVLib_ParameterType type, double value, void *ptr) {
+	switch(type) {
+		case kInt32:
+		*static_cast<int32 *>(ptr) = static_cast<int32>(lround(value));
+		break;
+		case kUint32:
+		*static_cast<uInt32 *>(ptr) = value > 0 ? static_cast<uInt32>(llround(value)) : 0;
+		break;
+		case kFloat32:
+		*static_cast<float32 *>(ptr) = static_cast<float32>(value);
+		break;
+		default:
+		*static_cast<LVBoolean *>(ptr) = value != 0;
+		break;
+	}
+}
+
+// Properties whose LabVIEW values aren't Phoenix 6's: the enums the CTREPhoenix class shows are REV's,
+// and the hard limit modes are two Phoenix configs. A value without an equivalent is mgNotSupported.
+
+// "Closed Loop Control Sensor": only "Main Encoder" (1) has a Phoenix equivalent, the rotor sensor (0)
+static const double kLVMainEncoder = 1, kPhoenixRotorSensor = 0;
+
+// "Control Type" (read-only) from Phoenix's ControlModeValue: -1 for modes REV's enum has nothing like
+static int LVControlType(int mode) {
+	switch(mode) {
+		case 3: case 7: return 0; // DutyCycleOut: Duty Cycle
+		case 5: case 9: case 13: case 17: case 21: return 1; // Velocity*: Velocity
+		case 11: case 15: return 2; // VoltageOut: Voltage
+		case 4: case 8: case 12: case 16: case 20: return 3; // Position*: Position
+		case 19: return 4; // TorqueCurrentFOC: Current
+		case 6: case 10: case 14: case 18: case 22: case 33: case 34: case 35: case 36: case 37:
+			return 5; // MotionMagic*, MotionMagicExpo*: MaxMotion Position
+		case 28: case 29: case 30: case 31: case 32: return 6; // MotionMagicVelocity*: MaxMotion Velocity
+		default: return -1;
+	}
+}
+
+static bool IsHardLimitMode(int32 id) {
+	return id == c_Spark_kHardLimitFwdEn || id == c_Spark_kHardLimitRevEn;
+}
+
+// "Forward/Reverse Enable": Move (0), Stop (1), Set Sensor (2), Stop & Set Sensor (3) are the limit
+// enable (bit 0) and the position autoset enable (bit 1)
+static uint32_t HardLimitAutosetSpn(int32 id) {
+	return id == c_Spark_kHardLimitFwdEn ? CONFIG_FORWARD_LIMIT_AUTOSET_POS_ENABLE : CONFIG_REVERSE_LIMIT_AUTOSET_POS_ENABLE;
+}
+
+static int32 WriteHardLimitMode(const CTREDevice *dev, int32 id, uInt32 mode) {
+	if(mode > 3)
+		return mgArgErr;
+	int32 err = WriteSpn(dev, paramInfo[id].spn, (mode & 1) ? 1 : 0);
+	if(err == OK)
+		err = WriteSpn(dev, HardLimitAutosetSpn(id), (mode & 2) ? 1 : 0);
+	return err;
+}
+
+static int32 ReadHardLimitMode(const CTREDevice *dev, int32 id, uInt32 *mode, ConfigSnapshot *snap) {
+	double enable = 0, autoset = 0;
+	int32 err = ReadSpn(dev, paramInfo[id].spn, &enable, snap);
+	if(err == OK)
+		err = ReadSpn(dev, HardLimitAutosetSpn(id), &autoset, snap);
+	if(err == OK)
+		*mode = (enable != 0 ? 1 : 0) | (autoset != 0 ? 2 : 0);
+	return err;
+}
+
+// "Limit Reached": the switch's state (ClosedToGround 0, Open 1) is the reached state for its type
+// (NormallyOpen 0 is reached when closed, NormallyClosed 1 when open)
+static int32 ReadLimitReached(const CTREDevice *dev, uint32_t stateSpn, uint32_t typeSpn, void *ptr,
+		ConfigSnapshot *snap) {
+	double state = 0, type = 0;
+	int32 err = ReadSignals(dev, 1, &stateSpn, &state);
+	if(err == OK)
+		err = ReadSpn(dev, typeSpn, &type, snap);
+	*(uInt8*)ptr = err == OK && state == type;
+	return err;
+}
+
+// A property made of several: fields without a Phoenix 6 equivalent are skipped, the first other
+// error is the result, and it's mgNotSupported only if no field is supported
+struct Compound {
+	int32 err = OK;
+	bool supported = false;
+	void add(int32 fieldErr) {
+		if(fieldErr == mgNotSupported)
+			return;
+		supported = true;
+		if(err == OK)
+			err = fieldErr;
+	}
+	int32 result() const {
+		return supported ? err : mgNotSupported;
+	}
+};
+
+extern "C" {
+
+extern "C" int32 LV_CTREPhoenixOpen(const char *network, uint32_t deviceHash, uintptr_t *session) {
+	if(!session)
+		return mgArgErr;
+	*session = 0;
+	if(!network || strlen(network) >= sizeof(CTREDevice::network))
+		return mgArgErr;
+	if(!Api().loaded)
+		return fNotFound;
+	CTREDevice *dev = static_cast<CTREDevice *>(calloc(1, sizeof(CTREDevice)));
+	if(!dev)
+		return mFullErr;
+	strcpy(dev->network, network);
+	dev->hash = deviceHash;
+	*session = reinterpret_cast<uintptr_t>(dev);
+	return mgNoErr;
+}
+
+extern "C" int32 LV_CTREPhoenixClose(uintptr_t session) {
+	free(reinterpret_cast<CTREDevice *>(session));
+	return mgNoErr;
+}
+
+extern "C" int32 LV_CTREPhoenixGetAttribute(CTREDevice *hdl, int32 id, void *ptr);
+
+extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr) {
 	int32 revErr = OK;
-	int32_t i32Val;
-	uint32_t u32Val;
-	float f32Val;
-	uint8_t boolVal;
 
-	if(!hdl || !ptr) {
+	if(!hdl || !ptr || id < 0) {
 		DbgPrintf("failed ");
 		return mgArgErr; // need to map
 	}
@@ -85,71 +482,57 @@ extern "C" int32 LV_CTRETAlonSetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 	// this property directly maps to a common property, so use the above table
 	if(id <= kDetachedEncoderDeviceID ) { // better with a sentinel
 			DbgPrintf("SET id %d", id);
-		switch(paramInfo[id].type) {
-			default:
-			case kUnused:
-			// debug printing, return error
-			revErr = INVALID_PARAM_VALUE;
+		const private_parameter_table_entry_t &param = paramInfo[id];
+		if(param.type == kUnused || param.spn == 0) {
+			// no Phoenix 6 equivalent
 			DbgPrintf("SET unknown or default");
-			break;
-
-			case kInt32:
-			i32Val = *(int32*)ptr;
-			revErr = c_Spark_SetParameterInt32(hdl, id, i32Val);
-			DbgPrintf("SET i32 %d", i32Val);
-			break;
-
-			case kUint32:
-					u32Val = *(uInt32*)ptr;
-			revErr = c_Spark_SetParameterUint32(hdl, id, u32Val);
-			DbgPrintf("SET u32 %d", u32Val);
-			break;
-
-			case kFloat32:
-					f32Val = *(float*)ptr;
-			revErr = c_Spark_SetParameterFloat32(hdl, id, f32Val);
-			DbgPrintf("SET f32 %f", f32Val);
-
-			break;
-
-			case kBool:
-					boolVal = *(int8*)ptr;
-			revErr = c_Spark_SetParameterBool(hdl, id, boolVal);
-			DbgPrintf("SET bool %d", boolVal);
-
-			break;
+			return mgNotSupported;
 		}
-
+		if(IsHardLimitMode(id))
+			return WriteHardLimitMode(hdl, id, *(uInt32*)ptr);
+		double value = FromLV(param.type, ptr);
+		if(id == c_Spark_kClosedLoopControlSensor) {
+			if(value != kLVMainEncoder)
+				return mgNotSupported;
+			value = kPhoenixRotorSensor;
+		}
+		revErr = WriteSpn(hdl, param.spn, value);
+		DbgPrintf("SET spn %u %f", param.spn, value);
 	}
 	else { // property wraps other function calls or aggregates multiple properties into a cluster
 		int32 slotOfst = 0;
+		Compound all;
 
 		DbgPrintf("SET compound %d", id);
 		switch(static_cast<int32>(id)) {
 			case 0x200: { // VoltageCompensation -- Spark Voltage Compensation.ctl
 				vCompType *vc = (vCompType*)ptr;
-				LV_REVSparkSetAttribute(hdl, c_Spark_kVoltageCompensationMode, &(vc->mode));
-				LV_REVSparkSetAttribute(hdl, c_Spark_kCompensatedNominalVoltage, &(vc->nominal));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, c_Spark_kVoltageCompensationMode, &(vc->mode)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, c_Spark_kCompensatedNominalVoltage, &(vc->nominal)));
+				revErr = all.result();
 			}
 			break;
 			case 0x205: {// FollowerModeInfo	-- cluster {2, "Leader CAN ID"=uL, "Inverted"=bool}
 				followType *follow = (followType*)ptr;
-
-							// c_ctre_phoenix6_RequestControlFollower()
-				LV_REVSparkSetAttribute(hdl, c_Spark_kFollowerModeLeaderId, &(follow->leader));
-				LV_REVSparkSetAttribute(hdl, c_Spark_kFollowerModeIsInverted, &(follow->invert));
+				const CTREApi &api = Api();
+				if(!api.loaded)
+					return fNotFound;
+				// c_ctre_phoenix6_RequestControlFollower(): MotorAlignment 0 is Aligned, 1 Opposed
+				revErr = CTREError(api.requestFollower(hdl->network, hdl->hash, kFollowerUpdateHz,
+						static_cast<int>(follow->leader), follow->invert ? 1 : 0));
+				if(revErr == OK)
+					hdl->follow = *follow;
 			}
 			break;
 
 			case 0x217: { // EncoderPositionValue
 				float32 pos = *(float32*)ptr;
-				revErr =  c_Spark_SetEncoderPosition(hdl, pos);
+				revErr = WriteSpn(hdl, TALON_FX_SET_SENSOR_POSITION, pos, true);
 			}
 			break;
-			case 0x220: { // AltEncoderPositionValue
-				float32 pos = *(float32*)ptr;
-				revErr =  c_Spark_SetAltEncoderPosition(hdl, pos);
-			}
+			case 0x220: // AltEncoderPositionValue
+				// a Talon FX has no alternate encoder
+				revErr = mgNotSupported;
 			break;
 
 			case 0x213: // PIDF_3
@@ -160,10 +543,11 @@ extern "C" int32 LV_CTRETAlonSetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 				slotOfst ++;
 			case 0x207: { // PIDF_0	-- cluster { 4, "kP" = fD, "kI" = fD, "kD"=fD, "kF"=fD }
 				PIDFType *tune = (PIDFType*)ptr;
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kP_0 + slotOfst*8), &(tune->kP));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kI_0 + slotOfst*8), &(tune->kI));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kD_0 + slotOfst*8), &(tune->kD));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kV_0 + slotOfst*8), &(tune->kF));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kP_0 + slotOfst*8), &(tune->kP)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kI_0 + slotOfst*8), &(tune->kI)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kD_0 + slotOfst*8), &(tune->kD)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kV_0 + slotOfst*8), &(tune->kF)));
+				revErr = all.result();
 			}
 			break;
 
@@ -175,8 +559,9 @@ extern "C" int32 LV_CTRETAlonSetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 				slotOfst ++;
 			case 0x208: { // PIDOutRng_0	-- cluster { 2, "min" = fD, "max" = fD }
 				PIDRngType *rng = (PIDRngType*)ptr;
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kOutputMin_0 + slotOfst*8), &(rng->min));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kOutputMax_0 + slotOfst*8), &(rng->max));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kOutputMin_0 + slotOfst*8), &(rng->min)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kOutputMax_0 + slotOfst*8), &(rng->max)));
+				revErr = all.result();
 			}
 			break;
 
@@ -188,10 +573,11 @@ extern "C" int32 LV_CTRETAlonSetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 				slotOfst ++;
 			case 0x209: { // PIDAdv_0	-- { 4, "i Zone" = fD, "max I Accum" = fD, "d Filter"=fD, "error Limit"=fD }
 				PIDAdvType *adv = (PIDAdvType*)ptr;
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kIZone_0 + slotOfst*8), &(adv->iZone));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kIMaxAccum_0 + slotOfst*2), &(adv->maxI));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kDFilter_0 + slotOfst*8), &(adv->dFilter));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kAllowedClosedLoopError_0 + slotOfst*2), &(adv->errLimit));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kIZone_0 + slotOfst*8), &(adv->iZone)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kIMaxAccum_0 + slotOfst*4), &(adv->maxI)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kDFilter_0 + slotOfst*8), &(adv->dFilter)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kAllowedClosedLoopError_0 + slotOfst*4), &(adv->errLimit)));
+				revErr = all.result();
 			}
 			break;
 
@@ -203,11 +589,12 @@ extern "C" int32 LV_CTRETAlonSetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 				slotOfst ++;
 			case 0x20a: { // PIDModel_0	-- cluster { 5, "kS" = fD, "kA" = fD, "kG"=fD, "kCos"=fD, "Cos Ratio"=fD }
 				PIDMdlType *model = (PIDMdlType*)ptr;
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kS_0 + slotOfst*5), &(model->kS));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kA_0 + slotOfst*5), &(model->kA));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kG_0 + slotOfst*5), &(model->kG));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kCos_0 + slotOfst*5), &(model->kCos));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kCosRatio_0 + slotOfst*5), &(model->kCosRatio));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kS_0 + slotOfst*5), &(model->kS)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kA_0 + slotOfst*5), &(model->kA)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kG_0 + slotOfst*5), &(model->kG)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kCos_0 + slotOfst*5), &(model->kCos)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kCosRatio_0 + slotOfst*5), &(model->kCosRatio)));
+				revErr = all.result();
 			}
 			break;
 			case 0x225: // MAXMotionConfig_3
@@ -218,16 +605,17 @@ extern "C" int32 LV_CTRETAlonSetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 				slotOfst ++;
 			case 0x222: { // MAXMotionConfig_0	-- cluster {5, "Cruise Velocity"=fD, "Accel Limit"=fD, "Jerk Limit"=fD, "Goal Error"=fD, "Mode"=uL}
 				MAXCfgType *mmCfg = (MAXCfgType*)ptr;
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionCruiseVelocity_0 + slotOfst*5), &(mmCfg->vel));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionMaxAccel_0 + slotOfst*5), &(mmCfg->accel));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionMaxJerk_0 + slotOfst*5), &(mmCfg->jerk));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionAllowedProfileError_0 + slotOfst*5), &(mmCfg->goal));
-				LV_REVSparkSetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionPositionMode_0 + slotOfst*5), &(mmCfg->mode));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionCruiseVelocity_0 + slotOfst*5), &(mmCfg->vel)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionMaxAccel_0 + slotOfst*5), &(mmCfg->accel)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionMaxJerk_0 + slotOfst*5), &(mmCfg->jerk)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionAllowedProfileError_0 + slotOfst*5), &(mmCfg->goal)));
+				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionPositionMode_0 + slotOfst*5), &(mmCfg->mode)));
+				revErr = all.result();
 			}
 			break;
 
 			default:
-			revErr = static_cast<int32>(rev::REVLibError::kParamInvalidID);
+			revErr = mgNotSupported;
 			break;
 		}
 	}
@@ -238,15 +626,54 @@ extern "C" int32 LV_CTRETAlonSetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 
 
 
+// faults and warnings: the Phoenix 6 signal for each field of MotorFaultsType or MotorWarnType, or 0
+static const uint32_t kFaultSpns[8] = { // other, Motor Type, Sensor, CAN, Temp, GateDrv, Esc EEProm, Firmware
+	FAULT_HARDWARE, 0, FAULT_TALONFX_MISSING_REMOTE_SENSOR, 0, FAULT_DEVICE_TEMP, FAULT_TALONFX_BRIDGE_SHORT, 0, 0};
+static const uint32_t kStickyFaultSpns[8] = {
+	STICKY_FAULT_HARDWARE, 0, STICKY_FAULT_TALONFX_MISSING_REMOTE_SENSOR, 0, STICKY_FAULT_DEVICE_TEMP,
+	STICKY_FAULT_TALONFX_BRIDGE_SHORT, 0, 0};
+static const uint32_t kWarningSpns[8] = { // Brownout, overCurrent, EscEEProm, Ext EEProm, Sensor, Stall, Has Reset, Other
+	FAULT_TALONFX_BRIDGE_BROWNOUT, FAULT_TALONFX_STATOR_CURR_LIMIT, 0, 0, FAULT_TALONFX_FUSED_SENSOR_OUT_OF_SYNC, 0,
+	FAULT_BOOT_DURING_ENABLE, FAULT_UNDERVOLTAGE};
+static const uint32_t kStickyWarningSpns[8] = {
+	STICKY_FAULT_TALONFX_BRIDGE_BROWNOUT, STICKY_FAULT_TALONFX_STATOR_CURR_LIMIT, 0, 0,
+	STICKY_FAULT_TALONFX_FUSED_SENSOR_OUT_OF_SYNC, 0, STICKY_FAULT_BOOT_DURING_ENABLE, STICKY_FAULT_UNDERVOLTAGE};
 
-extern "C" int32 LV_CTRETalonGetAttribute(c_Talon_handle hdl, c_Talon_ConfigParameter id, void *ptr) {
-	int32 revErr = kOk;
-	int32_t i32Val;
-	uint32_t u32Val;
-	float f32Val;
-	uint8_t boolVal;
+// Eight Booleans from the signals that have one (the others are false)
+static int32 ReadFlags(const CTREDevice *dev, const uint32_t (&spns)[8], LVBoolean *flags) {
+	uint32_t wanted[8];
+	double values[8];
+	uint32_t n = 0;
+	for(int i = 0; i < 8; i++)
+		if(spns[i])
+			wanted[n++] = spns[i];
+	int32 err = ReadSignals(dev, n, wanted, values);
+	n = 0;
+	for(int i = 0; i < 8; i++)
+		flags[i] = err == OK && spns[i] && values[n++] != 0;
+	return err;
+}
 
-	if(!hdl || !ptr) {
+// One status signal into a float32 property
+static int32 ReadFloat(const CTREDevice *dev, uint32_t spn, void *ptr) {
+	double value = 0;
+	int32 err = ReadSignals(dev, 1, &spn, &value);
+	*(float32*)ptr = static_cast<float32>(value);
+	return err;
+}
+
+// One status signal compared with a value into a Boolean property
+static int32 ReadIs(const CTREDevice *dev, uint32_t spn, double is, void *ptr) {
+	double value = 0;
+	int32 err = ReadSignals(dev, 1, &spn, &value);
+	*(uInt8*)ptr = err == OK && value == is;
+	return err;
+}
+
+static int32 GetAttribute(CTREDevice *hdl, int32 id, void *ptr, ConfigSnapshot *snap) {
+	int32 revErr = OK;
+
+	if(!hdl || !ptr || id < 0) {
 		DbgPrintf("failed ");
 		return mgArgErr; // need to map
 	}
@@ -255,97 +682,71 @@ extern "C" int32 LV_CTRETalonGetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 	if(id <= kDetachedEncoderDeviceID ) { // better with a sentinel
 		DbgPrintf("get id %d", id);
 
-
-
-		// for valid propID, we want to retrieve the encoded ID from refnum, spn from the table, and call
-		// int32_t c_ctre_phoenix6_get_signal(uint32_t arg1, void *arg2, void *arg3, const CStr arg4, uint8_t arg5, double arg6);
-		SignalValues sigVal = {hdl->//busname, hdl->//encID, paramInfo[id].spn};
-		ReturnValues rtnVal;
-		int status = c_ctre_phoenix6_get_signal(1, &sigVal, &rtnVal, busName, wait, timeout);
-		switch(paramInfo[id].type) {
-			default:
-			case kUnused:
-			// debug printing, return error ???
-			revErr = INVALID_PARAM_VALUE;
+		// for valid propID, the encoded ID and CAN bus come from the refnum's session and the spn from
+		// the table: a config read with c_ctre_phoenix6_get_configs, or a status signal
+		const private_parameter_table_entry_t &param = paramInfo[id];
+		if(param.type == kUnused || param.spn == 0) {
+			// no Phoenix 6 equivalent
 			DbgPrintf("get default or unused");
-			break;
-
-			case kInt32:
-			revErr = c_Spark_GetParameterInt32(hdl,id, &i32Val);
-			*(int32*)ptr = i32Val;
-			DbgPrintf("get i32 %d", i32Val);
-			break;
-
-			case kUint32:
-			revErr = c_Spark_GetParameterUint32(hdl, id, &u32Val);
-			*(uInt32*)ptr = u32Val;
-			DbgPrintf("get u32 %d", u32Val);
-			break;
-
-			case kFloat32:
-			revErr = c_Spark_GetParameterFloat32(hdl, id, &f32Val);
-			*(float*)ptr = f32Val;
-			DbgPrintf("get f32 %f", f32Val);
-			break;
-
-			case kBool:
-			revErr = c_Spark_GetParameterBool(hdl, id, &boolVal);
-			*(int8*)ptr = boolVal;
-			DbgPrintf("get bool %d", boolVal);
-			break;
-
+			return mgNotSupported;
 		}
+		if(IsHardLimitMode(id))
+			return ReadHardLimitMode(hdl, id, (uInt32*)ptr, snap);
+		double value = 0;
+		revErr = ReadSpn(hdl, param.spn, &value, snap);
+		if(revErr == OK && id == c_Spark_kClosedLoopControlSensor) {
+			if(value != kPhoenixRotorSensor)
+				return mgNotSupported;
+			value = kLVMainEncoder;
+		}
+		if(revErr == OK && id == c_Spark_kControlType) {
+			int type = LVControlType(static_cast<int>(value));
+			if(type < 0)
+				return mgNotSupported;
+			value = type;
+		}
+		if(revErr == OK)
+			ToLV(param.type, value, ptr);
+		DbgPrintf("get spn %u %f", param.spn, value);
 	}
 	else { // property wraps other function calls or aggregates multiple properties into a cluster
 
-#if 1
-	c_Spark_PeriodicStatus0 status0;
-	c_Spark_PeriodicStatus1 status1;
-	c_Spark_PeriodicStatus2 status2;
-	c_Spark_PeriodicStatus3 status3;
-	c_Spark_PeriodicStatus4 status4;
-	c_Spark_PeriodicStatus5 status5;
 	int32 slotOfst = 0;
+	Compound all;
 
 
 	DbgPrintf("get compount %d ", id);
 	switch(static_cast<int32>(id)) {
 		case 0x200: { // VoltageCompensation -- Spark Voltage Compensation.ctl
 			vCompType *vc = (vCompType*)ptr;
-			LV_REVSparkGetAttribute(hdl, c_Spark_kVoltageCompensationMode, &(vc->mode));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kCompensatedNominalVoltage, &(vc->nominal));
+			all.add(GetAttribute(hdl, c_Spark_kVoltageCompensationMode, &(vc->mode), snap));
+			all.add(GetAttribute(hdl, c_Spark_kCompensatedNominalVoltage, &(vc->nominal), snap));
+			revErr = all.result();
 		}
 		break;
 
 		case 0x201: // MotorOutputCurrent
-		// 1780 signal
-			revErr =  c_Spark_GetPeriodicStatus0(hdl, &status0);
-			*(float32*)ptr = status0.current;
+		// the motor's (stator) current, as a SPARK's output current; 1780 is the supply current
+			revErr = ReadFloat(hdl, PRO_SUPPLY_AND_TEMP_STATOR_CURRENT, ptr);
 		break;
 
 		case 0x202: // MotorTemperature
 		 // 1782 signal
-			revErr =  c_Spark_GetPeriodicStatus0(hdl, &status0);
-			*(float32*)ptr = status0.motorTemperature;
+			revErr = ReadFloat(hdl, PRO_SUPPLY_AND_TEMP_DEVICE_TEMP, ptr);
 			break;
 
 		case 0x203: // MotorBusVoltage
-				 // 1780 signal
-			revErr =  c_Spark_GetPeriodicStatus0(hdl, &status0);
-			*(float32*)ptr = status0.voltage;
+			revErr = ReadFloat(hdl, PRO_SUPPLY_AND_TEMP_SUPPLY_VOLTAGE, ptr);
 			break;
 
 		case 0x204: // MotorAppliedOutput
-		// 1823 signal
-			revErr =  c_Spark_GetPeriodicStatus0(hdl, &status0);
-			*(float32*)ptr = status0.appliedOutput;
+		// the duty cycle applied, like a SPARK's applied output
+			revErr = ReadFloat(hdl, PRO_MOTOR_OUTPUT_DUTY_CYCLE, ptr);
 		break;
 
 		case 0x205: {// FollowerModeInfo	-- cluster {2, "Leader CAN ID"=uL, "Inverted"=bool}
-			followType *follow = (followType*)ptr;
-			// c_ctre_phoenix6_RequestControlFollower()
-			LV_REVSparkGetAttribute(hdl, c_Spark_kFollowerModeLeaderId, &(follow->leader));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kFollowerModeIsInverted, &(follow->invert));
+			// the last one set through this refnum: Phoenix 6 doesn't report a follower's leader
+			*(followType*)ptr = hdl->follow;
 		}
 		break;
 
@@ -359,10 +760,11 @@ extern "C" int32 LV_CTRETalonGetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 			slotOfst ++;
 		case 0x207: { // PIDF_0	-- cluster { 4, "kP" = fD, "kI" = fD, "kD"=fD, "kF"=fD }
 			PIDFType *tune = (PIDFType*)ptr;
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kP_0 + slotOfst*8), &(tune->kP));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kI_0 + slotOfst*8), &(tune->kI));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kD_0 + slotOfst*8), &(tune->kD));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kV_0 + slotOfst*8), &(tune->kF));
+			all.add(GetAttribute(hdl, (c_Spark_kP_0 + slotOfst*8), &(tune->kP), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kI_0 + slotOfst*8), &(tune->kI), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kD_0 + slotOfst*8), &(tune->kD), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kV_0 + slotOfst*8), &(tune->kF), snap));
+			revErr = all.result();
 		}
 		break;
 
@@ -374,8 +776,9 @@ extern "C" int32 LV_CTRETalonGetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 			slotOfst ++;
 		case 0x208: { // PIDOutRng_0	-- cluster { 2, "min" = fD, "max" = fD }
 			PIDRngType *rng = (PIDRngType*)ptr;
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kOutputMin_0 + slotOfst*8), &(rng->min));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kOutputMax_0 + slotOfst*8), &(rng->max));
+			all.add(GetAttribute(hdl, (c_Spark_kOutputMin_0 + slotOfst*8), &(rng->min), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kOutputMax_0 + slotOfst*8), &(rng->max), snap));
+			revErr = all.result();
 		}
 		break;
 
@@ -387,10 +790,11 @@ extern "C" int32 LV_CTRETalonGetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 			slotOfst ++;
 		case 0x209: { // PIDAdv_0	-- { 4, "i Zone" = fD, "max I Accum" = fD, "d Filter"=fD, "error Limit"=fD }
 			PIDAdvType *adv = (PIDAdvType*)ptr;
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kIZone_0 + slotOfst*8), &(adv->iZone));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kIMaxAccum_0 + slotOfst*2), &(adv->maxI));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kDFilter_0 + slotOfst*8), &(adv->dFilter));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kAllowedClosedLoopError_0 + slotOfst*2), &(adv->errLimit));
+			all.add(GetAttribute(hdl, (c_Spark_kIZone_0 + slotOfst*8), &(adv->iZone), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kIMaxAccum_0 + slotOfst*4), &(adv->maxI), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kDFilter_0 + slotOfst*8), &(adv->dFilter), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kAllowedClosedLoopError_0 + slotOfst*4), &(adv->errLimit), snap));
+			revErr = all.result();
 		}
 		break;
 
@@ -402,91 +806,62 @@ extern "C" int32 LV_CTRETalonGetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 			slotOfst ++;
 		case 0x20a: { // PIDModel_0	-- cluster { 5, "kS" = fD, "kA" = fD, "kG"=fD, "kCos"=fD, "Cos Ratio"=fD }
 			PIDMdlType *model = (PIDMdlType*)ptr;
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kS_0 + slotOfst*5), &(model->kS));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kA_0 + slotOfst*5), &(model->kA));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kG_0 + slotOfst*5), &(model->kG));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kCos_0 + slotOfst*5), &(model->kCos));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kCosRatio_0 + slotOfst*5), &(model->kCosRatio));
+			all.add(GetAttribute(hdl, (c_Spark_kS_0 + slotOfst*5), &(model->kS), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kA_0 + slotOfst*5), &(model->kA), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kG_0 + slotOfst*5), &(model->kG), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kCos_0 + slotOfst*5), &(model->kCos), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kCosRatio_0 + slotOfst*5), &(model->kCosRatio), snap));
+			revErr = all.result();
 		}
 		break;
 
 		case 0x217: // EncoderPositionValue
-		// 1786 signal or 1790 or maybe 1847
-			revErr =  c_Spark_GetPeriodicStatus2(hdl, &status2);
-			*(float32*)ptr = status2.primaryEncoderPosition;
+		// 1786 signal or 1790 or maybe 1847: the mechanism's position, as TalonFX get_position
+			revErr = ReadFloat(hdl, PRO_POS_AND_VEL_POSITION, ptr);
 		break;
 
 		case 0x218: // EncoderVelocityValue
 		 		// 1785 signal or 1789 or maybe 1846
-			revErr =  c_Spark_GetPeriodicStatus2(hdl, &status2);
-			*(float32*)ptr = status2.primaryEncoderVelocity;
+			revErr = ReadFloat(hdl, PRO_POS_AND_VEL_VELOCITY, ptr);
 		break;
 
 		case 0x22B: // DutyCyclePositionValue
-		// 1953
-			revErr =  c_Spark_GetPeriodicStatus5(hdl, &status5);
-			*(float32*)ptr = status5.dutyCycleEncoderPosition;
-		break;
-
 		case 0x22C: // DutyCycleVelocityValue
-		// 1952
-			revErr =  c_Spark_GetPeriodicStatus5(hdl, &status5);
-			*(float32*)ptr = status5.dutyCycleEncoderVelocity;
+		// a CANcoder's position (1953) and velocity (1952) are its own device's signals
+			revErr = mgNotSupported;
 		break;
 
 		case 0x219: // LimitSwitchFwdValue
-		// 1773
-			revErr =  c_Spark_GetPeriodicStatus0(hdl, &status0);
-			*(uInt8*)ptr = status0.hardForwardLimitReached;
+		// 1773: ClosedToGround (0) or Open (1)
+			revErr = ReadLimitReached(hdl, FORWARD_LIMIT, CONFIG_FORWARD_LIMIT_TYPE, ptr, snap);
 		break;
 
 		case 0x21a: // LimitSwitchRevValue
 		// 1774
-			revErr =  c_Spark_GetPeriodicStatus0(hdl, &status0);
-			*(uInt8*)ptr = status0.hardReverseLimitReached;
+			revErr = ReadLimitReached(hdl, REVERSE_LIMIT, CONFIG_REVERSE_LIMIT_TYPE, ptr, snap);
 		break;
 
 		case 0x21b: // SoftLimitForwardValue
-		// 1942
-			revErr =  c_Spark_GetPeriodicStatus0(hdl, &status0);
-			*(uInt8*)ptr = status0.softForwardLimitReached;
-
+		// the soft limit fault (1942 is the forward soft limit's threshold)
+			revErr = ReadIs(hdl, FAULT_TALONFX_FORWARD_SOFT_LIMIT, 1, ptr);
 		break;
 
 		case 0x21c: // SoftLimitReverseValue
 		// 1943
-			revErr =  c_Spark_GetPeriodicStatus0(hdl, &status0);
-			*(uInt8*)ptr = status0.softReverseLimitReached;
+			revErr = ReadIs(hdl, FAULT_TALONFX_REVERSE_SOFT_LIMIT, 1, ptr);
 		break;
 
 		case 0x21d: // AnalogPositionValue
-		// ctre phoenix doesn't support
-			revErr =  c_Spark_GetPeriodicStatus3(hdl, &status3);
-			*(float32*)ptr = status3.analogPosition;
-		break;
-
 		case 0x21e: // AnalogVelocityValue
-				// ctre phoenix doesn't support
-			revErr =  c_Spark_GetPeriodicStatus3(hdl, &status3);
-			*(float32*)ptr = status3.analogVelocity;
-		break;
-
 		case 0x21f: // AnalogVoltageValue
-				// ctre phoenix doesn't support
-			revErr =  c_Spark_GetPeriodicStatus3(hdl, &status3);
-			*(float32*)ptr = status3.analogVoltage;
+		// ctre phoenix doesn't support
+			revErr = mgNotSupported;
 		break;
 
 		case 0x220: // AltEncoderPositionValue
-		// maybe 2427
-			revErr =  c_Spark_GetPeriodicStatus4(hdl, &status4);
-			*(float32*)ptr = status4.externalOrAltEncoderPosition;
-		break;
-
 		case 0x221: // AltEncoderVelocityValue
-		// maybe 2605
-			revErr =  c_Spark_GetPeriodicStatus4(hdl, &status4);
-			*(float32*)ptr = status4.externalOrAltEncoderVelocity;
+		// a Talon FX has no alternate encoder (a CANdi's quadrature input, 2427, is its own device's)
+			revErr = mgNotSupported;
 		break;
 
 		case 0x225: // MAXMotionConfig_3
@@ -497,91 +872,58 @@ extern "C" int32 LV_CTRETalonGetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 			slotOfst ++;
 		case 0x222: { // MAXMotionConfig_0	-- cluster {5, "Cruise Velocity"=fD, "Accel Limit"=fD, "Jerk Limit"=fD, "Goal Error"=fD, "Mode"=uL}
 			MAXCfgType *mmCfg = (MAXCfgType*)ptr;
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionCruiseVelocity_0 + slotOfst*5), &(mmCfg->vel));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionMaxAccel_0 + slotOfst*5), &(mmCfg->accel));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionMaxJerk_0 + slotOfst*5), &(mmCfg->jerk));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionAllowedProfileError_0 + slotOfst*5), &(mmCfg->goal));
-			LV_REVSparkGetAttribute(hdl, (c_Spark_ConfigParameter)(c_Spark_kMAXMotionPositionMode_0 + slotOfst*5), &(mmCfg->mode));
+			all.add(GetAttribute(hdl, (c_Spark_kMAXMotionCruiseVelocity_0 + slotOfst*5), &(mmCfg->vel), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kMAXMotionMaxAccel_0 + slotOfst*5), &(mmCfg->accel), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kMAXMotionMaxJerk_0 + slotOfst*5), &(mmCfg->jerk), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kMAXMotionAllowedProfileError_0 + slotOfst*5), &(mmCfg->goal), snap));
+			all.add(GetAttribute(hdl, (c_Spark_kMAXMotionPositionMode_0 + slotOfst*5), &(mmCfg->mode), snap));
+			revErr = all.result();
 		}
 		break;
 
-		case 0x226: { // MotorFaults	-- other, Motor Type, Sensor, CAN, Temp, GateDrv, Esc EEProm, Firmware
-			MotorFaultsType *faults = (MotorFaultsType*)ptr;
-			revErr =  c_Spark_GetPeriodicStatus1(hdl, &status1);
-			faults->other = status1.otherFault;
-			faults->type = status1.motorTypeFault;
-			faults->sensor = status1.sensorFault;
-			faults->can = status1.canFault;
-			faults->temp = status1.temperatureFault;
-			faults->gateDrv = status1.drvFault;
-			faults->escEEProm = status1.escEepromFault;
-			faults->firmware = status1.firmwareFault;
-		}
+		case 0x226: // MotorFaults	-- other, Motor Type, Sensor, CAN, Temp, GateDrv, Esc EEProm, Firmware
+			revErr = ReadFlags(hdl, kFaultSpns, &((MotorFaultsType*)ptr)->other);
 		break;
-		case 0x227: { // MotorStickyFaults -- "<vilib>:REV Custom Controls\Spark Faults2.ctl"
-			MotorFaultsType *faults = (MotorFaultsType*)ptr;
-			revErr =  c_Spark_GetPeriodicStatus1(hdl, &status1);
-			faults->other = status1.otherStickyFault;
-			faults->type = status1.motorTypeStickyFault;
-			faults->sensor = status1.sensorStickyFault;
-			faults->can = status1.canStickyFault;
-			faults->temp = status1.temperatureStickyFault;
-			faults->gateDrv = status1.drvStickyFault;
-			faults->escEEProm = status1.escEepromStickyFault;
-			faults->firmware = status1.firmwareStickyFault;
-		}
+		case 0x227: // MotorStickyFaults -- "<vilib>:REV Custom Controls\Spark Faults2.ctl"
+			revErr = ReadFlags(hdl, kStickyFaultSpns, &((MotorFaultsType*)ptr)->other);
 		break;
 
-		case 0x228: { // MotorWarnings -- Brownout, overCurrent, EscEEProm, Ext EEProm, Sensor, Stall, Has Reset, Other
-			MotorWarnType *warn = (MotorWarnType*)ptr;
-			revErr =  c_Spark_GetPeriodicStatus1(hdl, &status1);
-			warn->brown = status1.brownoutWarning;
-			warn->over = status1.overcurrentWarning;
-			warn->escEEProm = status1.escEepromWarning;
-			warn->ext = status1.extEepromWarning;
-			warn->sensor = status1.sensorWarning;
-			warn->stall = status1.stallWarning;
-			warn->hasReset = status1.hasResetWarning;
-			warn->other = status1.otherWarning;
-		}
+		case 0x228: // MotorWarnings -- Brownout, overCurrent, EscEEProm, Ext EEProm, Sensor, Stall, Has Reset, Other
+			revErr = ReadFlags(hdl, kWarningSpns, &((MotorWarnType*)ptr)->brown);
 		break;
 
-		case 0x229: { // MotorStickyWarnings -- Brownout, overCurrent, EscEEProm, Ext EEProm, Sensor, Stall, Has Reset, Other
-			MotorWarnType *warn = (MotorWarnType*)ptr;
-			revErr =  c_Spark_GetPeriodicStatus1(hdl, &status1);
-			warn->brown = status1.brownoutStickyWarning;
-			warn->over = status1.overcurrentStickyWarning;
-			warn->escEEProm = status1.escEepromStickyWarning;
-			warn->ext = status1.extEepromStickyWarning;
-			warn->sensor = status1.sensorStickyWarning;
-			warn->stall = status1.stallStickyWarning;
-			warn->hasReset = status1.hasResetStickyWarning;
-			warn->other = status1.otherStickyWarning;
-		}
+		case 0x229: // MotorStickyWarnings -- Brownout, overCurrent, EscEEProm, Ext EEProm, Sensor, Stall, Has Reset, Other
+			revErr = ReadFlags(hdl, kStickyWarningSpns, &((MotorWarnType*)ptr)->brown);
 		break;
 
 		case 0x22A: { // MotorDetails	-- CANID, MajorVers, MinorVers, Type, InputMode, ProdID, kV, PolePairs, CommutationAdv
 			MotorDetailsType *details = (MotorDetailsType*)ptr;
-			LV_REVSparkGetAttribute(hdl, c_Spark_kCANID, &(details->can));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kDeviceMajorVersion, &(details->major));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kDeviceMinorVersion, &(details->minor));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kMotorType, &(details->type));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kInputMode, &(details->mode));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kProductId, &(details->prod));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kMotorKv, &(details->kV));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kPolePairs, &(details->pairs));
-			LV_REVSparkGetAttribute(hdl, c_Spark_kCommutationAdvance, &(details->adv));
+			*details = MotorDetailsType();
+			all.add(GetAttribute(hdl, c_Spark_kCANID, &(details->can), snap));
+			all.add(GetAttribute(hdl, c_Spark_kDeviceMajorVersion, &(details->major), snap));
+			all.add(GetAttribute(hdl, c_Spark_kDeviceMinorVersion, &(details->minor), snap));
+			all.add(GetAttribute(hdl, c_Spark_kMotorType, &(details->type), snap));
+			all.add(GetAttribute(hdl, c_Spark_kInputMode, &(details->mode), snap));
+			all.add(GetAttribute(hdl, c_Spark_kProductId, &(details->prod), snap));
+			all.add(GetAttribute(hdl, c_Spark_kMotorKv, &(details->kV), snap));
+			all.add(GetAttribute(hdl, c_Spark_kPolePairs, &(details->pairs), snap));
+			all.add(GetAttribute(hdl, c_Spark_kCommutationAdvance, &(details->adv), snap));
+			revErr = all.result();
 		}
 		break;
 		default:
 		// debugprintf or other, and return error ???
-		revErr = static_cast<int32>(rev::REVLibError::kParamInvalidID);
+		revErr = mgNotSupported;
 		break;
 		}
-#endif
 	}
 
 	return revErr;
+}
+
+extern "C" int32 LV_CTREPhoenixGetAttribute(CTREDevice *hdl, int32 id, void *ptr) {
+	ConfigSnapshot snap;
+	return GetAttribute(hdl, id, ptr, &snap);
 }
 }
 
@@ -591,12 +933,3 @@ extern "C" int32 LV_CTRETalonGetAttribute(c_Talon_handle hdl, c_Talon_ConfigPara
 #endif
 
 #endif
-
-
-
-
-
-
-
-
-
