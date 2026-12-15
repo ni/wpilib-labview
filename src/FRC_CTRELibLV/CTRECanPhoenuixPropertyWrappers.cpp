@@ -101,6 +101,13 @@ extern "C" int32 LV_CTRESetUpdateFrequencyForAll(int32 context, const void *sign
 	return FEATURE_NOT_SUPPORTED;
 }
 
+extern "C" int32 LV_CTRECopyString(const char *src, uint8_t *dst, intptr_t size) {
+	(void)src;
+	for(intptr_t i = 0; dst && i < size; i++)
+		dst[i] = 0;
+	return 0;
+}
+
 #else
 
 #include <math.h>
@@ -600,6 +607,22 @@ extern "C" int32 LV_CTRESetUpdateFrequencyForAll(int32 context, const LVNetworkS
 	int status = api.setUpdateFrequencyForAll(context, &in, count, frequencyHz, timeoutSeconds);
 	free(name);
 	return status;
+}
+
+// Copies a string CTRE allocated (c_ctre_phoenix6_serialize_*) into a LabVIEW byte array, like MoveBlock
+// (same parameters) but stopping at its end and zeroing the rest: MoveBlock read the array's whole size
+// from the string, past the end of CTRE's allocation. Returns the string's length copied.
+extern "C" int32 LV_CTRECopyString(const char *src, uint8_t *dst, intptr_t size) {
+	if(!dst || size <= 0)
+		return 0;
+	size_t n = static_cast<size_t>(size), len = 0;
+	if(src)
+		while(len < n && src[len])
+			len++;
+	if(len)
+		memcpy(dst, src, len);
+	memset(dst + len, 0, n - len);
+	return static_cast<int32>(len);
 }
 
 extern "C" int32 LV_CTREPhoenixGetAttribute(CTREDevice *hdl, int32 id, void *ptr);
