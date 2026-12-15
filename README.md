@@ -91,6 +91,11 @@ picks the tag; CI refuses any other). Merging to `main` doesn't release anything
 releases are versioned `<release>-<commits>-g<hash>`, like WPILib's, for example
 `2027.0.0-alpha-8-1-g4de9574`.
 
+Releases are immutable: once published, a release's files and tag can't change, and its tag can't
+be used again, even after the release is deleted. So the workflow uploads every file to a draft
+and only then publishes it. If a release goes wrong anyway, release a new commit, which gets the
+next number; keep the old tag so `version.py` doesn't pick it again.
+
 Notes:
 
 - On Systemcore, the robot image already provides `wpiutil`, `MrcLib`, and the libraries that `wpiHal`
