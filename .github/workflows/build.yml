@@ -66,6 +66,21 @@ jobs:
           echo "release=$([ -n "$tag" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "Version $version${tag:+, released as $tag}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # CTRELib's calls into CTRE's C API against the pinned Phoenix 6 (scripts/check_ctre_wrappers.py):
+  # a call that doesn't match hangs or crashes LabVIEW, so the archives aren't built without it
+  ctre-calls:
+    name: CTRELib C API calls
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install lvkit
+        run: python -m pip install "lvkit==0.9.1"    # as vi-review-publish.yml
+      - name: Check
+        run: python scripts/check_ctre_wrappers.py
+
   # The shim libraries (src/), built like WPILib builds its own native code: Linux in WPILib's
   # containers (docker/wpilib-*), Windows and macOS on their runners
   shims-linux:
@@ -125,7 +140,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [ version, shims-linux, shims-windows, shims-macos ]
+    needs: [ version, ctre-calls, shims-linux, shims-windows, shims-macos ]
     runs-on: ubuntu-latest
     permissions:
       contents: read

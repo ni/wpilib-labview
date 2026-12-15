@@ -4,3 +4,5 @@ LV_CTREPhoenixSetAttribute
 LV_CTREPhoenixOpen
 LV_CTREPhoenixClose
 LV_CTREStackCallback
+LV_CTREGetSignal
+LV_CTRESetUpdateFrequencyForAll
