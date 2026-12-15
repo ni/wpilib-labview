@@ -327,6 +327,7 @@ def review_file(c, lvkit, work, views):
     vid = view_id(c.path)
     page = work / f"{vid}.html"
     after = lvkit.head_tree / c.path
+    additions = TRACK_SELECTION
     if c.change == "added":
         status, problem = lvkit("render", after, "--format", "html", "-o", page)
     else:
@@ -335,6 +336,7 @@ def review_file(c, lvkit, work, views):
         status, problem = lvkit("diff", before, after, "--format", "json", "-o", changes_json)
         if status in (0, 3) and changes_json.is_file():
             changes = json.loads(changes_json.read_text(encoding="utf-8"))["changes"]
+            additions += concise_list(changes)
             lines = [[SYMBOLS.get(ch.get("change"), "~"), str(ch.get("kind", "")).replace("_", " "),
                       " ".join(str(ch.get("label") or "").split()), compact(str(ch.get("detail") or ""))]
                      for ch in changes]
@@ -361,9 +363,31 @@ def review_file(c, lvkit, work, views):
     entry["partial"] = status == 3
     view = page.read_bytes()
     entry["health"] = saved_state(view, c.change == "added")
-    (views / f"{vid}.lvkit.gz").write_bytes(gzip.compress(view + TRACK_SELECTION, 9, mtime=0))
+    (views / f"{vid}.lvkit.gz").write_bytes(gzip.compress(view + additions, 9, mtime=0))
     entry["view"] = vid
     return entry
+
+
+def concise_list(changes):
+    """Appended to lvkit's diff page: its change list shows each change's detail as the review says it
+    (compact), wrapped, where lvkit cuts it to 32 characters; hovering still shows lvkit's. lvkit's page
+    keeps its changes in CHANGES and numbers each row with its index (data-i)."""
+    details = {}
+    for ch in changes:
+        if ch.get("detail"):
+            details.setdefault(f"{ch.get('kind')}|{ch.get('change')}|{ch.get('uid')}", compact(str(ch["detail"])))
+    data = json.dumps(details).replace("<", "\\u003c")  # can't end the script
+    return ("<style>#list:not(.tree) .detail{white-space:normal;overflow:visible;text-overflow:clip}</style>\n"
+            "<script>(function(){var D=" + data + ";\n"
+            "function fix(){var list=document.getElementById('list');if(!list||typeof CHANGES==='undefined')return;"
+            "list.querySelectorAll('.item[data-i]').forEach(function(el){"
+            "var c=CHANGES[+el.dataset.i],d=el.querySelector('.detail');"
+            "if(!c||!d||d.dataset.review)return;d.dataset.review='1';"
+            "var t=D[c.kind+'|'+c.change+'|'+c.uid];"
+            "d.textContent=t!==undefined&&c.detail&&d.title.indexOf(c.detail)>=0?"
+            "d.title.replace(c.detail,function(){return t;}):d.title;});}\n"
+            "fix();var l=document.getElementById('list');"
+            "if(l)new MutationObserver(fix).observe(l,{childList:true,subtree:true});})();</script>\n").encode()
 
 
 def panels_view(entry, sides, lvkit, work, views, vid):
