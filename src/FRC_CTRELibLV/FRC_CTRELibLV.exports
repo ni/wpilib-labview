@@ -6,3 +6,4 @@ LV_CTREPhoenixClose
 LV_CTREStackCallback
 LV_CTREGetSignal
 LV_CTRESetUpdateFrequencyForAll
+LV_CTRECopyString
