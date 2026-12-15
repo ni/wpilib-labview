@@ -335,7 +335,7 @@ The robot needs systemcore-labview 0.0.548 or later for these commands.
 | 1 | Error; the output says what went wrong. |
 | 2 | The robot rejected the deploy because the entry VI is broken; the previous program keeps running. |
 | 3 | Deployed with a warning. |
-| 4 | Nothing to deploy: the robot already runs this commit, and its program is running. |
+| 4 | Nothing to deploy: the robot already runs this commit. Its program is running, unless the robot can't report its status (systemcore-labview before 0.0.548) or its robot program isn't LabVIEW's; then nothing was started. |
 | 10 | A choice is needed: rerun with `--resolve`. |
 
 ## How it works
