@@ -175,15 +175,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          name: wpilib-labview-${{ needs.version.outputs.version }}
           path: dist
-          merge-multiple: true
 
-      # Creates the tag on this commit when the release came from the Release input
+      # Creates the tag on this commit when the release came from the Release input. The repository
+      # has immutable releases: a published release can't get assets, and this action publishes a
+      # prerelease before uploading. So it makes a draft with every file, and the next step publishes
+      # it (a failed upload leaves a draft, which can be deleted, rather than a release without files)
       - uses: softprops/action-gh-release@v3
+        id: draft
         with:
           tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           files: dist/*
+          draft: true
           prerelease: ${{ contains(needs.version.outputs.tag, '-') }}   # alpha and beta releases
           body: |
             The LabVIEW add-ons for WPILib ${{ needs.version.outputs.tag }}. Extract the archive for your
@@ -194,3 +199,18 @@ jobs:
             `SHA256SUMS` lists every archive's hash. Each `.sigstore.json` file is the signed build
             provenance of the file next to it:
             `gh attestation verify <file> --repo ${{ github.repository }} --bundle <file>.sigstore.json`
+
+      # Publishing creates the tag and locks the release with its files
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ steps.draft.outputs.id }}
+        run: |
+          want=$(find dist -maxdepth 1 -type f | wc -l)
+          have=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID" --jq '.assets | length')
+          if [ "$have" != "$want" ]; then
+            echo "::error::The draft release has $have of the $want files; not publishing it"
+            exit 1
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false \
+            --jq '"Published \(.tag_name): \(.html_url)"'
