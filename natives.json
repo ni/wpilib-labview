@@ -319,5 +319,59 @@
         "osxuniversal": "7c5c9b4a9847fd42eba3aa48d60f4860cd2661ecb69aab5de7fee09a368ce072"
       }
     }
+  ],
+  "wheels": [
+    {
+      "addon": "CTRELib",
+      "name": "phoenix6",
+      "version": "26.70.0a2",
+      "comment": "CTRE Phoenix 6 for WPILib 2027 alpha-7/8 (wpilibsuite/SystemcoreTesting). The VIs call CTRE_PhoenixTools' C API. Only Systemcore talks to CAN devices, so it gets the hardware build; the desktops get the simulation build under that name, with the device libraries it loads",
+      "libraries": {
+        "CTRE_PhoenixTools": "CTRE_PhoenixTools_Sim",
+        "CTRE_SimTalonSRX": "CTRE_SimTalonSRX",
+        "CTRE_SimVictorSPX": "CTRE_SimVictorSPX",
+        "CTRE_SimPigeonIMU": "CTRE_SimPigeonIMU",
+        "CTRE_SimProTalonFX": "CTRE_SimProTalonFX",
+        "CTRE_SimProTalonFXS": "CTRE_SimProTalonFXS",
+        "CTRE_SimProCANcoder": "CTRE_SimProCANcoder",
+        "CTRE_SimProPigeon2": "CTRE_SimProPigeon2",
+        "CTRE_SimProCANrange": "CTRE_SimProCANrange",
+        "CTRE_SimProCANdi": "CTRE_SimProCANdi",
+        "CTRE_SimProCANdle": "CTRE_SimProCANdle"
+      },
+      "platform_libraries": {
+        "linuxsystemcore": {
+          "CTRE_PhoenixTools": "CTRE_PhoenixTools"
+        }
+      },
+      "files": {
+        "linuxsystemcore": {
+          "url": "https://wpilib.jfrog.io/artifactory/api/pypi/wpilib-python-release-2027/phoenix6/26.70.0a2/phoenix6-26.70.0a2-cp311-abi3-linux_systemcore.whl",
+          "sha256": "ef163cec0358965d3857de2b05e907f76acdcea193bf230fc3b3e391873322e3"
+        },
+        "windowsx86-64": {
+          "url": "https://files.pythonhosted.org/packages/38/f5/568919b1771a89e0ac2d769beb4a559129a6f89af74e421648bc2554d71b/phoenix6-26.70.0a2-cp311-abi3-win_amd64.whl",
+          "sha256": "cf4c24100cbb8eb27c814de62ec276404442c8fbd4d4479acf6b3e0b67f186ef"
+        },
+        "linuxx86-64": {
+          "url": "https://files.pythonhosted.org/packages/c7/d3/783fd6901f347bf5e95d19a9f0a0685438b30a13165f96ecdde21bb4c75f/phoenix6-26.70.0a2-cp311-abi3-manylinux_2_35_x86_64.whl",
+          "sha256": "534487ccecea4e32004e4c3f18c26a3f94124ce03fecaefc69cd05012c255a73"
+        },
+        "linuxarm64": {
+          "url": "https://files.pythonhosted.org/packages/9f/a0/88a9911fdc939e54d2f4bf851593cdbe1c43f66c9721199bc38532638e89/phoenix6-26.70.0a2-cp311-abi3-manylinux_2_35_aarch64.whl",
+          "sha256": "aa35c677f6106fa6c6f9afe8cca921f14ccbe9ad85ca5a7836403f7599de6f31"
+        },
+        "osxuniversal": {
+          "url": "https://files.pythonhosted.org/packages/10/46/2c46a6aef7137388e1835dcb447c173cbbaaa43cfd36693ba16d93e8a74f/phoenix6-26.70.0a2-cp311-abi3-macosx_13_0_universal2.whl",
+          "sha256": "ae6098b919ee507619d2ef9ac4df9c091e33f824850463de73f7cc54a2695585"
+        }
+      },
+      "notices": {
+        "CTRE_LICENSE.txt": {
+          "url": "https://raw.githubusercontent.com/CrossTheRoadElec/Phoenix-Releases/63915c83a089482cc63c511518c9edc6dbce9659/CTRE_LICENSE.txt",
+          "sha256": "129fa74a8f62669ac55e2aaa595dff0be82ebe94867b2c45fe50d3fb67db46f6"
+        }
+      }
+    }
   ]
 }
