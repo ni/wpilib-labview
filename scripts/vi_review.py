@@ -72,6 +72,16 @@ SAVED_STATE = {"bad_node": "a broken node", "bad_compile": "a compile error", "b
 SAVED_NOTE = re.compile(r"(no longer )?saved with [a-zA-Z ,]+")
 # lvkit puts each VI's saved state on its picture: the before one's first in a diff
 HEALTH = re.compile(rb"data-lv-health='(\{[^']*\})'")
+FINDINGS = 20                    # findings kept for one file
+# The rules for LabVIEW files the review checks (CONTRIBUTING.md, "Saving LabVIEW files"), as the comment says them
+RULES = {"absolute": "Link other files by absolute path",
+         "version": "Saved in a newer LabVIEW than .lvversion asks for",
+         "compiled": "Keep their compiled code",
+         "callers": "Changed the connector pane of a subVI other VIs call"}
+
+# A path in a LabVIEW file's link tables (which aren't compressed): "PTH0", its length, a 16-bit type
+# (0 absolute, 1 relative), a 16-bit count and each component as a Pascal string
+PATH_RECORD = b"PTH0"
 
 # Appended to each lvkit page: tells the viewer page which change is selected (lvkit keeps its index in
 # `sel`), so the viewer page can link to it
@@ -137,6 +147,8 @@ class Lvkit:
     def __init__(self, base_tree, head_tree):
         self.base_tree, self.head_tree = base_tree, head_tree
         self.local = threading.local()
+        self.lock = threading.Lock()
+        self.head_files = None
         self.caches = Path(tempfile.mkdtemp(prefix="lvkit-"))
         # Each add-on's vi.lib is a vi.lib to its VIs; the head's first, then the base's for what it removed
         self.libraries = ["--no-auto-vilib"]
@@ -145,6 +157,11 @@ class Lvkit:
                 self.libraries += ["--vilib", str(vilib)]
 
     def __call__(self, *args):
+        status, _, problem = self.run(*args)
+        return status, problem
+
+    def run(self, *args):
+        """lvkit's exit status, what it printed and its problem."""
         if not hasattr(self.local, "cache"):
             self.local.cache = Path(tempfile.mkdtemp(dir=self.caches))
         env = dict(os.environ, LVKIT_CACHE_DIR=str(self.local.cache))
@@ -152,11 +169,23 @@ class Lvkit:
             run = subprocess.run([sys.executable, "-m", "lvkit", *map(str, args), *self.libraries], env=env,
                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
         except subprocess.TimeoutExpired:
-            return 1, "lvkit took more than 10 minutes"
+            return 1, "", "lvkit took more than 10 minutes"
         problem = lvkit_message(run.stderr)
         for tree, name in ((self.head_tree, "head"), (self.base_tree, "base")):
             problem = problem.replace(str(tree) + os.sep, f"{name}/").replace(str(tree), name)
-        return run.returncode, problem
+        return run.returncode, run.stdout, problem
+
+    def callers_of(self, path):
+        """The head's VIs whose link tables name path's file (by its name, as LabVIEW does)."""
+        with self.lock:
+            if self.head_files is None:
+                tree = self.head_tree
+                self.head_files = [(f.relative_to(tree).as_posix(), f.read_bytes()) for f in sorted(tree.rglob("*"))
+                                   if f.suffix.lower() in (".vi", ".vim", ".vit") and f.is_file()
+                                   and not f.is_symlink()]
+        name = Path(path).name.encode("latin-1", "replace")
+        needle = bytes([len(name)]) + name if len(name) < 256 else name
+        return [rel for rel, data in self.head_files if rel != path and needle in data]
 
 
 def lvkit_message(stderr):
@@ -316,7 +345,88 @@ def saved_state(view, added):
 def new_entry(c, result, problem=""):
     return {"path": c.path, "old_path": c.old_path, "change": c.change, "view": None, "frames": [],
             "result": result, "health": "", "partial": False, "counts": {"diagram": 0, "panel": 0, "vi": 0, "look": 0},
-            "changes": [], "problem": problem}
+            "changes": [], "problem": problem, "findings": []}
+
+
+def link_paths(data):
+    """The paths a LabVIEW file's link tables record for what it links to (subVIs, typedefs, libraries):
+    (absolute?, components) for each."""
+    paths = []
+    for m in re.finditer(re.escape(PATH_RECORD), data):
+        start = m.end() + 4
+        length = int.from_bytes(data[m.end():start], "big")
+        body = data[start:start + length]
+        if length < 4 or len(body) != length:
+            continue
+        kind, count = int.from_bytes(body[:2], "big"), int.from_bytes(body[2:4], "big")
+        parts, i = [], 4
+        while len(parts) < count and i < length and i + 1 + body[i] <= length:
+            parts.append(body[i + 1:i + 1 + body[i]].decode("latin-1"))
+            i += 1 + body[i]
+        if i == length and len(parts) == count:
+            paths.append((kind == 0, parts))
+    return paths
+
+
+def absolute_links(path):
+    """What path links to by an absolute path, rather than through a symbolic folder (<vilib>, ...) or
+    relative to itself, as LabVIEW writes it (/ on Linux is a first component "host")."""
+    found = []
+    for absolute, parts in link_paths(path.read_bytes()):
+        if absolute and parts and not parts[0].startswith("<"):
+            shown = "/" + "/".join(parts[1:]) if parts[0] == "host" else "/".join(parts)
+            if shown not in found:
+                found.append(shown)
+    return found
+
+
+def requested_version(path, tree):
+    """The LabVIEW version the .lvversion file nearest path (up to tree) asks for, and that file."""
+    for folder in path.parents:
+        wanted = folder / ".lvversion"
+        if wanted.is_file():
+            return wanted.read_text(encoding="utf-8", errors="replace").strip(), wanted.relative_to(tree).as_posix()
+        if folder == tree:
+            break
+    return None
+
+
+def version_key(version):
+    return tuple(int(n) for n in re.findall(r"\d+", version)[:2])
+
+
+def findings(c, lvkit, changes):
+    """What the file, as the pull request leaves it, does against the repository's rules for LabVIEW files
+    (CONTRIBUTING.md): [rule, sentence] for each rule it breaks (RULES)."""
+    after = lvkit.head_tree / c.path
+    notes = []
+    links = absolute_links(after)
+    if links:
+        notes.append(["absolute", f"links {len(links)} file{'s' if len(links) > 1 else ''} by absolute path "
+                                  f"({links[0]}{', ...' if len(links) > 1 else ''}), which other machines don't "
+                                  f"have: save it where LabVIEW loads the add-on from, so it links them "
+                                  f"through <vilib>"])
+    status, out, _ = lvkit.run("describe", after, "--format", "json")
+    try:
+        properties = json.loads(out).get("properties") or {} if status in (0, 3) else {}
+    except (ValueError, AttributeError):
+        properties = {}
+    version, kind = str(properties.get("lv_version") or ""), properties.get("kind") or {}
+    wanted = requested_version(after, lvkit.head_tree)
+    if version and wanted and version_key(version) > version_key(wanted[0]):
+        notes.append(["version", f"saved in LabVIEW {'.'.join(map(str, version_key(version)))}, newer than the "
+                                 f"{wanted[0]} {wanted[1]} asks for"])
+    if kind.get("source_only") is False:
+        notes.append(["compiled", "keeps its compiled code: separate it from the source (VI Properties » General) "
+                                  "so LabVIEW saves it in the version .lvversion asks for"])
+    if c.change != "added" and any(ch.get("kind") == "connector_pane" for ch in changes):
+        callers = lvkit.callers_of(c.path)
+        if callers:
+            listed = ", ".join(Path(p).name for p in callers[:3]) + (", ..." if len(callers) > 3 else "")
+            notes.append(["callers", f"its connector pane changed, and {len(callers)} "
+                                     f"VI{'s call' if len(callers) > 1 else ' calls'} it ({listed}): check they "
+                                     f"still wire it as meant"])
+    return notes
 
 
 def review_file(c, lvkit, work, views):
@@ -335,6 +445,7 @@ def review_file(c, lvkit, work, views):
     page = work / f"{vid}.html"
     after = lvkit.head_tree / c.path
     additions = TRACK_SELECTION
+    changes = []
     if c.change == "added":
         status, problem = lvkit("render", after, "--format", "html", "-o", page)
     else:
@@ -360,6 +471,7 @@ def review_file(c, lvkit, work, views):
             entry["result"] = ("no differences found" if not changes else
                                "appearance only" if look == len(changes) else "changed")
             status, problem = lvkit("diff", before, after, "--format", "html", "-o", page)
+    entry["findings"] = findings(c, lvkit, changes)
     if status not in (0, 3) or not page.is_file():
         if entry["result"] in ("changed", "appearance only", "no differences found", "added"):
             # lvkit read the VI but couldn't draw its diagram (a global VI has none): show its front panels
@@ -573,7 +685,9 @@ def checked(report, folder):
                       "view": view, "frames": frames, "result": f["result"] if f["result"] in ORDER else "unknown",
                       "health": f.get("health") if SAVED_NOTE.fullmatch(str(f.get("health"))) else "",
                       "partial": f.get("partial") is True,
-                      "counts": counts, "changes": changes, "problem": problem})
+                      "counts": counts, "changes": changes, "problem": problem,
+                      "findings": [[line[0], text(line[1], 400)] for line in (f.get("findings") or [])[:FINDINGS]
+                                   if isinstance(line, list) and len(line) == 2 and line[0] in RULES]})
     lvkit = str(report.get("lvkit", ""))
     kind = report.get("kind", "pr")
     if kind not in ("pr", "commit"):
@@ -694,6 +808,7 @@ def files_table(report):
         if f["problem"]:
             notes.append(f["problem"])
         note = "".join(f'<div class="problem">{esc(n)}</div>' for n in notes)
+        note += "".join(f'<div class="finding">{esc(n)}</div>' for _, n in f["findings"])
         if f["frames"]:
             panels = "front panels" if len(f["frames"]) > 1 else "front panel"
             note += f'<div class="look">View: {panels} only, without the changes marked</div>'
@@ -1069,6 +1184,18 @@ def cmd_comment(args):
             print(f"{n}. {c['sha'][:7]} {code(c['subject'])}: {result}")
         if len(report["commits"]) > args.rows:
             print(f"\nand {len(report['commits']) - args.rows} more commits in [the review]({url}).")
+    found = [f for f in sorted_files(report["files"]) if f["findings"]]
+    if found:
+        print(f"\n**Checks**: {len(found)} file{'s don' if len(found) > 1 else ' doesn'}'t follow [the rules for "
+              f"LabVIEW files](https://github.com/{args.repo}/blob/HEAD/CONTRIBUTING.md#saving-labview-files); "
+              f"the review says how, for each:\n")
+        for rule, title in RULES.items():
+            broken = [f for f in found if any(r == rule for r, _ in f["findings"])]
+            if broken:
+                listed = ", ".join(f"[{code(Path(f['path']).name)}]({url}{f['view'] + '.html' if f['view'] else ''})"
+                                   for f in broken[:args.rows])
+                more = f" and {len(broken) - args.rows} more" if len(broken) > args.rows else ""
+                print(f"- {title} ({len(broken)}): {listed}{more}")
     print(f"\n<sub>{CAVEAT}</sub>")
 
 
@@ -1117,6 +1244,7 @@ def main():
     p.add_argument("--url", required=True, help="where the report is published")
     p.add_argument("--rows", type=int, default=30, help="the most files to list")
     p.add_argument("--line", action="store_true", help="print a one-line summary instead")
+    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ni/wpilib-labview"))
     p.set_defaults(run=cmd_comment)
 
     args = parser.parse_args()

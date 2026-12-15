@@ -60,10 +60,22 @@ td.n {
   color: #cf222e;
 }
 
+.finding {
+  color: #9a6700;
+}
+
+.finding::before {
+  content: "\26A0  ";
+}
+
 @media (prefers-color-scheme: dark) {
   .failed td:nth-child(2),
   .problem {
     color: #ff7b72;
+  }
+
+  .finding {
+    color: #d29922;
   }
 }
 

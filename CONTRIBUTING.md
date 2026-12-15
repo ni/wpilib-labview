@@ -30,8 +30,19 @@ See [GitHub's official documentation](https://help.github.com/articles/using-pul
 - Point LabVIEW at the repository's add-ons by adding its `lvaddons` folder to
   `LVAddons.AdditionalLocations` in LabVIEW's configuration file (`LabVIEW.ini` on Windows,
   `labview.conf` on Linux), then restart LabVIEW.
-- Save VIs in the oldest supported LabVIEW version, and don't commit per-machine files
-  (`*.aliases`, `*.lvlps`, `*.UserState/`); `.gitignore` already excludes them.
+- Don't commit per-machine files (`*.aliases`, `*.lvlps`, `*.UserState/`); `.gitignore` already
+  excludes them.
+
+# Saving LabVIEW files
+
+Each pull request's VI review checks the VIs and controls it adds or changes against these rules.
+
+- Save them in the oldest supported LabVIEW version. Separate each one's compiled code from its source
+  (VI Properties » General); LabVIEW then saves the files under `lvaddons` in the version
+  `lvaddons/.lvversion` names, whichever LabVIEW you save them with.
+- Edit an add-on's files where LabVIEW loads the add-on from (the repository's `lvaddons`, set up as
+  above), so they link each other through `<vilib>` rather than by an absolute path only your machine has.
+- When you change a subVI's connector pane, check the VIs that call it still wire it as meant.
 
 # Testing
 
@@ -55,6 +66,8 @@ the pull request and its "VI review" status link to it.
   file in **Files changed**, or on the commit in a commit's review.
 - lvkit can miss changes (some data type changes, for one), so "no differences found" doesn't mean a file is
   the same. Open a VI in LabVIEW when it matters.
+- The review also checks each added or changed VI and control against [the rules for saving
+  them](#saving-labview-files) and lists what doesn't follow them in its table and comment.
 - The **VI Review** workflow (`.github/workflows/vi-review.yml`) runs for the pull request and triggers
   **VI Review Publish** (`vi-review-publish.yml`), which runs `scripts/vi_review.py` from main. To review a
   pull request again, run VI Review Publish from the Actions tab with its number. Reviews stay for 30 days.
