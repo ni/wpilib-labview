@@ -12,9 +12,10 @@
         trees are checkouts of the two commits. DIR gets report.json and the views, views/<id>.lvkit.gz
         (or views/<id>-before.lvkit.gz and -after for front panels).
 
-    python3 scripts/vi_review.py site --reports DIR --out DIR [--repo OWNER/NAME]
+    python3 scripts/vi_review.py site --reports DIR --out DIR [--repo OWNER/NAME] [--require PR/SHA]
         Builds the site from the reports in DIR's folders: a page for each report (the latest few of each
         pull request), an index of them, and a viewer page for each view. With gh, it names the pull requests.
+        With --require, it fails unless the site has that review.
 
     python3 scripts/vi_review.py collect --out DIR
         In GitHub Actions, downloads into DIR the reports of other runs of this workflow that the site keeps.
@@ -406,7 +407,10 @@ def panels_view(entry, sides, lvkit, work, views, vid):
         return entry
     for side, view in drawn:
         (views / f"{vid}-{side}.lvkit.gz").write_bytes(gzip.compress(view, 9, mtime=0))
-    entry["health"] = saved_state(b"".join(view for _, view in drawn), [side for side, _ in drawn] == ["after"])
+    sides_drawn = [side for side, _ in drawn]
+    # The saved state is what the after side says (compared with the before side's, when there's one)
+    entry["health"] = (saved_state(b"".join(view for _, view in drawn), sides_drawn == ["after"])
+                       if "after" in sides_drawn else "")
     entry["view"], entry["frames"] = vid, [side for side, _ in drawn]
     return entry
 
@@ -463,13 +467,16 @@ def checked(report, folder):
     for f in report["files"]:
         view = f.get("view")
         frames = f.get("frames") or []
-        if not (isinstance(frames, list) and frames in ([], ["after"], ["before", "after"])):
+        if not (isinstance(frames, list) and frames in ([], ["before"], ["after"], ["before", "after"])):
             raise ValueError(f"bad frames {frames!r}")
         if view is not None and not (isinstance(view, str) and VIEW_ID.fullmatch(view)
                                      and all((folder / "views" / name).is_file() for name in view_files(view, frames))):
             raise ValueError(f"bad view {view!r}")
         counts = {k: int(f["counts"].get(k, 0)) for k in COUNTS}
-        changes = [[text(x, 500) for x in line[:4]] for line in f.get("changes", [])[:CHANGE_LINES]]
+        rows = f.get("changes", [])[:CHANGE_LINES]
+        if not all(isinstance(line, list) and len(line) == 4 for line in rows):
+            raise ValueError("bad change row")
+        changes = [[text(x, 500) for x in line] for line in rows]
         problem = text(f.get("problem", ""), 300)
         if problem.startswith("lvkit couldn't draw it, so it has no view:"):  # reports made before it left out lvkit's message
             problem = "lvkit couldn't draw it, so it has no view"
@@ -692,9 +699,11 @@ def cmd_site(args):
 
     reports = load_reports(args.reports)
     info = pull_requests(args.repo, sorted({r["pr"] for r in reports}))
-    # Each pull request's review of its head commit first (a slow review of an older one can finish after it),
-    # then the newest
-    reports.sort(key=lambda r: (r["head"] != info.get(r["pr"], {}).get("head"), -r["made"].timestamp()))
+    required = tuple(args.require.split("/")) if args.require else None
+    # This run's review first, so the site never leaves it out; then each pull request's review of its head
+    # commit (a slow review of an older one can finish after it), then the newest
+    reports.sort(key=lambda r: ((str(r["pr"]), r["head"]) != required,
+                                r["head"] != info.get(r["pr"], {}).get("head"), -r["made"].timestamp()))
     kept, per_pr, size = [], {}, 0
     for report in reports:
         if per_pr.get(report["pr"], 0) >= KEEP_PER_PR:
@@ -706,6 +715,9 @@ def cmd_site(args):
         size += views
         per_pr[report["pr"]] = per_pr.get(report["pr"], 0) + 1
         kept.append(report)
+    if required and not any((str(r["pr"]), r["head"]) == required for r in kept):
+        sys.exit(f"::error::The site leaves out the review of #{required[0]} at {required[1][:7]}, so it can't be "
+                 f"linked; is it valid, and under the size limit?")
 
     latest = {}
     for report in kept:  # each pull request's latest first
@@ -761,26 +773,45 @@ def cmd_collect(args):
     lines = subprocess.run(["gh", "api", "--paginate", f"repos/{repo}/actions/artifacts?per_page=100", "--jq",
                             '.artifacts[] | select((.expired | not) and (.name | startswith("vi-review-")))'],
                            capture_output=True, text=True, check=True, timeout=600).stdout.splitlines()
-    newest = {}
+    newest = {}  # each pull request's artifacts by commit, newest first, from runs on this repository
     for artifact in sorted(map(json.loads, lines), key=lambda a: a["created_at"], reverse=True):
         m = re.fullmatch(r"vi-review-([0-9]+)-([0-9a-f]{40})", artifact["name"])
-        if not m or str(artifact["workflow_run"]["id"]) == this_run:
-            continue
-        heads = newest.setdefault(int(m[1]), {})
-        if len(heads) < KEEP_PER_PR and m[2] not in heads:
-            heads[m[2]] = artifact
+        run = artifact["workflow_run"]
+        if m and str(run["id"]) != this_run and run.get("head_repository_id") == run.get("repository_id"):
+            newest.setdefault(int(m[1]), {}).setdefault(m[2], []).append(artifact)
+
+    verdicts = {}
+
+    def ours(run_id):
+        """Whether a run is this workflow's: a pull request's own runs can upload an artifact of any name."""
+        if run_id not in verdicts:
+            run = gh(f"repos/{repo}/actions/runs/{run_id}")
+            verdicts[run_id] = (run["workflow_id"] == workflow and run["event"] in ("workflow_run", "workflow_dispatch")
+                                and run["head_repository"]["full_name"] == repo)
+            if not verdicts[run_id]:
+                print(f"::warning::Skipping the artifacts of run {run_id}: it isn't this workflow's")
+        return verdicts[run_id]
+
     for pr, heads in sorted(newest.items()):
-        for head, artifact in heads.items():
-            # Only reviews this workflow made: a pull request's own runs can upload an artifact of any name
-            run = gh(f"repos/{repo}/actions/runs/{artifact['workflow_run']['id']}")
-            if not (run["workflow_id"] == workflow and run["event"] in ("workflow_run", "workflow_dispatch")
-                    and run["head_repository"]["full_name"] == repo):
-                print(f"::warning::Skipping {artifact['name']}: run {run['id']} isn't this workflow's")
+        try:
+            current = gh(f"repos/{repo}/pulls/{pr}")["head"]["sha"]
+        except (subprocess.SubprocessError, KeyError, ValueError):
+            current = None
+        # The pull request's head commit first, however late its review finished, then the newest
+        order = sorted(heads, key=lambda h: heads[h][0]["created_at"], reverse=True)
+        order.sort(key=lambda h: h != current)
+        kept = 0
+        for head in order:
+            artifact = next((a for a in heads[head] if ours(a["workflow_run"]["id"])), None)
+            if artifact is None:
                 continue
             folder = Path(args.out) / str(artifact["id"])
             with zipfile.ZipFile(io.BytesIO(gh(f"repos/{repo}/actions/artifacts/{artifact['id']}/zip", raw=True))) as z:
                 z.extractall(folder)
-            print(f"#{pr} at {head[:7]}: run {run['id']}")
+            print(f"#{pr} at {head[:7]}: run {artifact['workflow_run']['id']}")
+            kept += 1
+            if kept == KEEP_PER_PR:
+                break
 
 
 def cmd_comment(args):
@@ -831,6 +862,7 @@ def main():
 
     p = commands.add_parser("site", help="build the site from reports")
     p.add_argument("--reports", required=True, help="a folder of report folders")
+    p.add_argument("--require", metavar="PR/SHA", help="fail unless the site has this review (this run's)")
     p.add_argument("--out", required=True)
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ni/wpilib-labview"))
     p.set_defaults(run=cmd_site)

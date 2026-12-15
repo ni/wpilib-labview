@@ -155,7 +155,9 @@ jobs:
       - name: Build the site
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/vi_review.py site --reports "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/site"
+          REVIEW: ${{ needs.report.outputs.pr }}/${{ needs.report.outputs.head }}
+        # Fails if it leaves out this run's review, so Link doesn't link a page that isn't there
+        run: python3 scripts/vi_review.py site --reports "$RUNNER_TEMP/reports" --out "$RUNNER_TEMP/site" --require "$REVIEW"
 
       - uses: actions/upload-pages-artifact@v5
         with:

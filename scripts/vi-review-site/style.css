@@ -60,6 +60,13 @@ td.n {
   color: #cf222e;
 }
 
+@media (prefers-color-scheme: dark) {
+  .failed td:nth-child(2),
+  .problem {
+    color: #ff7b72;
+  }
+}
+
 .health,
 .look {
   color: GrayText;
