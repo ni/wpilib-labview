@@ -384,7 +384,6 @@ def panels_view(entry, sides, lvkit, work, views, vid):
         (views / f"{vid}-{side}.lvkit.gz").write_bytes(gzip.compress(view, 9, mtime=0))
     entry["health"] = saved_state(b"".join(view for _, view in drawn), [side for side, _ in drawn] == ["after"])
     entry["view"], entry["frames"] = vid, [side for side, _ in drawn]
-    entry["problem"] = "lvkit couldn't draw its diagram, so its view is the front panel, without the changes marked"
     return entry
 
 
@@ -450,6 +449,8 @@ def checked(report, folder):
         problem = text(f.get("problem", ""), 300)
         if problem.startswith("lvkit couldn't draw it, so it has no view:"):  # reports made before it left out lvkit's message
             problem = "lvkit couldn't draw it, so it has no view"
+        if frames and problem.startswith("lvkit couldn't draw its diagram"):  # the note on its view, said by the site now
+            problem = ""
         files.append({"path": text(f["path"]), "old_path": text(f.get("old_path", "")), "change": text(f["change"]),
                       "view": view, "frames": frames, "result": f["result"] if f["result"] in ORDER else "unknown",
                       "health": f.get("health") if SAVED_NOTE.fullmatch(str(f.get("health"))) else "",
@@ -562,6 +563,9 @@ def report_page(report, repo, pr_info, newer):
         if f["problem"]:
             notes.append(f["problem"])
         note = "".join(f'<div class="problem">{esc(n)}</div>' for n in notes)
+        if f["frames"]:
+            panels = "front panels" if len(f["frames"]) > 1 else "front panel"
+            note += f'<div class="look">View: {panels} only, without the changes marked</div>'
         listed = ""
         if f["changes"]:
             items, look_only = [], 0
