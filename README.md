@@ -56,8 +56,12 @@ The add-ons call two kinds of native libraries, neither of which is committed he
   coordinates (or, for CTRE, Python wheel URL), version, and sha256, and
   [`scripts/fetch_natives.py`](scripts/fetch_natives.py) downloads the right ones into each
   add-on's `resource` folder.
-- **The shim libraries** `FRC_NetworkTablesLV` (wpilib) and `FRC_REVLibLV` (REVlib), which adapt
-  those libraries to LabVIEW. Their source is in [`src/`](src); see [Building](#building).
+- **The shim libraries** `FRC_NetworkTablesLV` (wpilib), `FRC_REVLibLV` (REVlib) and
+  `FRC_CTRELibLV` (CTRELib), which adapt those libraries to LabVIEW. Their source is in
+  [`src/`](src); see [Building](#building). `FRC_CTRELibLV` backs CTRELib's property nodes (the
+  `CTREPhoenix` class: open a refnum with `CTREPhoenix Open.vi`): it loads `CTRE_PhoenixTools` from
+  the add-on and reads and writes Phoenix 6 configs and status signals, using the SPARK property IDs
+  REVlib's property nodes have.
 
 Every download, including the headers and libraries the shims build against, is fetched over
 HTTPS with certificate verification and checked against its pinned sha256 before it's used; a
@@ -76,7 +80,9 @@ use `"version": "wpilib"`); for REV or MrcLib, change their versions. Then run
 from its Python wheels (`"wheels"` in `natives.json`): pick the release that WPILib's
 [compatibility table](https://github.com/wpilibsuite/SystemcoreTesting/blob/main/CTR-Phoenix.md)
 lists for the WPILib release, and change the wheel URLs: Systemcore's from WPILib's 2027 Python
-index, the desktop ones from [PyPI](https://pypi.org/project/phoenix6/#files).
+index, the desktop ones from [PyPI](https://pypi.org/project/phoenix6/#files). Then run
+`python scripts/ctre_spns.py`, which updates the Phoenix 6 signal numbers `FRC_CTRELibLV` uses
+(`--check` reports whether they're current).
 
 To release, run the **Build** workflow on `main` with **Release** checked (Actions » Build » Run
 workflow). It tags the commit `v<wpilibVersion>`, or `v<wpilibVersion>.<n>` if that WPILib version
