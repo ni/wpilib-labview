@@ -1253,7 +1253,79 @@ def cmd_comment(args):
                                    for f in broken[:args.rows])
                 more = f" and {len(broken) - args.rows} more" if len(broken) > args.rows else ""
                 print(f"- {title} ({len(broken)}): {listed}{more}")
+    if args.notes:
+        copilot_notes(args.notes, report, url)
     print(f"\n<sub>{CAVEAT}</sub>")
+
+
+def untrusted(text, limit=1500):
+    """Text Copilot wrote about the pull request, as Markdown that can format (bullets, bold, code spans) but
+    not link, mention, embed, hide or head anything: the pull request could have steered what it wrote."""
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(text)).strip()
+    if len(text) > limit:
+        text = text[:limit].rstrip() + " …"
+    parts = []
+    for i, part in enumerate(re.split(r"(`[^`\n]+`)", text)):
+        if i % 2:  # a code span: GitHub neither links nor mentions in one
+            parts.append(part)
+            continue
+        part = (part.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("`", "&#96;")
+                .replace("@", "&#64;").replace("[", "&#91;").replace("]", "&#93;").replace("://", ":&#47;&#47;")
+                .replace("www.", "www&#46;"))
+        parts.append(re.sub(r"(?m)^(\s*)#", r"\1&#35;", part))
+    return "".join(parts)
+
+
+def clean_answer(text):
+    """Whether Copilot's answer about a VI ends in its "found nothing" (it may explain why first, or list
+    constants to check after it)."""
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("Check:")]
+    return bool(lines) and lines[-1].rstrip(".") == "No problems found"
+
+
+def copilot_notes(path, report, url):
+    """The comment's section of Copilot's notes (vi_ai_review.py), when they're about the reviewed commit."""
+    try:
+        notes = json.loads(Path(path).read_text(encoding="utf-8"))
+        if notes.get("format") != 1 or notes.get("head") != report["head"]:
+            return
+        vis = [v for v in notes.get("vis") or [] if isinstance(v, dict) and isinstance(v.get("path"), str)]
+        left_out = [p for p in notes.get("left_out") or [] if isinstance(p, str)]
+        limit = int(notes.get("max") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return
+    if not vis:
+        return
+    views = {f["path"]: f["view"] for f in report["files"]}
+
+    def name(p):
+        return f"[{code(Path(p).name)}]({url}{views[p]}.html)" if views.get(p) else code(Path(p).name)
+
+    print(f"\n**Copilot's notes (advisory)**: Copilot read lvkit's Python translation of {len(vis)} of the VIs this "
+          f"pull request changes{', with its description,' if notes.get('intent') is True else ''} and points out "
+          f"what may be bugs. It can be wrong and miss things: check a note in the VI before acting on it.\n")
+    clean, failed = [], []
+    for v in vis:
+        text = v.get("notes") if isinstance(v.get("notes"), str) else None
+        if text is None:
+            failed.append(v["path"])
+        elif clean_answer(text):
+            clean.append(v["path"])
+            check = re.search(r"(?m)^Check:.*$", text)
+            if check:
+                print(f"{name(v['path'])}: {untrusted(check.group(0), 400)}\n")
+        else:
+            print(f"{name(v['path'])}\n\n{untrusted(text)}\n")
+    cross = notes.get("cross")
+    if isinstance(cross, str) and cross.strip() and "No cross-VI problems found" not in cross:
+        print(f"**Across VIs**\n\n{untrusted(cross, 3000)}\n")
+    if clean:
+        print(f"No notes on {', '.join(name(p) for p in clean)}.\n")
+    if failed:
+        print(f"Copilot didn't answer for {', '.join(name(p) for p in failed)}.\n")
+    if left_out:
+        print(f"Not read ({len(left_out)}; it reads the {limit} most changed): "
+              f"{', '.join(name(p) for p in left_out[:20])}{', ...' if len(left_out) > 20 else ''}\n")
 
 
 def main():
@@ -1301,6 +1373,7 @@ def main():
     p.add_argument("--url", required=True, help="where the report is published")
     p.add_argument("--rows", type=int, default=30, help="the most files to list")
     p.add_argument("--line", action="store_true", help="print a one-line summary instead")
+    p.add_argument("--notes", help="Copilot's notes (vi_ai_review.py) to add, when there are some")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ni/wpilib-labview"))
     p.set_defaults(run=cmd_comment)
 
