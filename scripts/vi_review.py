@@ -772,8 +772,9 @@ def report_page(report, repo, pr_info, newer, commit_reviews):
 copy the link to it and put it in a comment on the file in the pull request's
 <a href="{pull}/files">Files changed</a>.</p>
 {newer_note}<p class="note">{esc(CAVEAT)}</p>
-{files_table(report)}
 {commits_table(report, commit_reviews, "../../../")}
+{"<h2>The whole pull request</h2>" if report["commits"] else ""}
+{files_table(report)}
 </main>
 </body>"""
     return page(f"VI review of #{pr} at {head[:7]}", body, "../../../assets/")
