@@ -116,10 +116,11 @@ def translate(lvkit, vi, out, options):
     """lvkit's Python for vi: its own module's text, the signatures of what it calls (subVIs and Call Library
     nodes, with the results' fields), and the names of the C functions it and its subVIs call."""
     lvkit.generate(vi, out, options)
-    stem = re.sub(r"\W", "", Path(vi).stem.lower())
+    stem = re.sub(r"[^a-z0-9]", "", Path(vi).stem.lower())
     modules = sorted(Path(out).rglob("*.py"), key=lambda m: (len(m.parts), m))
-    # Its own module: at the package's top, or under vilib/ for a VI in an add-on's vi.lib
-    main = next((m for m in modules if m.stem == stem), None)
+    # Its own module (lvkit's name for it, Test TalonFX -> test_talonfx): at the package's top, or under vilib/
+    # for a VI in an add-on's vi.lib
+    main = next((m for m in modules if re.sub(r"[^a-z0-9]", "", m.stem.lower()) == stem), None)
     text = main.read_text(encoding="utf-8") if main else ""
     signatures, functions = [], set()
     for m in modules:
