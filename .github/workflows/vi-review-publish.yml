@@ -1,8 +1,8 @@
 name: VI Review Publish
 
 # Publishes the VI review of a pull request to GitHub Pages: before and after views of the VIs and controls
-# it changes, made by lvkit without LabVIEW (scripts/vi_review.py). It links the review from the pull request
-# in a comment and a "VI review" commit status.
+# it changes, and each of its commits does, made by lvkit without LabVIEW (scripts/vi_review.py). It links the
+# review from the pull request in a comment and a "VI review" commit status.
 #
 # The VI Review workflow (vi-review.yml) runs for the pull request and triggers this one, which runs from main
 # with write access, so it never runs the pull request's code: it checks out its files to read them with
@@ -32,6 +32,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
+      actions: read          # the pull request's last review, for its commits' reviews
       contents: read
       pull-requests: read
     outputs:
@@ -101,6 +102,14 @@ jobs:
         if: steps.pr.outputs.pr
         run: python -m pip install "lvkit==$LVKIT_VERSION"
 
+      # Its commits' reviews, so only new commits are reviewed
+      - name: Get the pull request's last review
+        if: steps.pr.outputs.pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.pr }}
+        run: python scripts/vi_review.py previous --pr "$PR" --out "$RUNNER_TEMP/previous"
+
       - name: Review the VIs
         if: steps.pr.outputs.pr
         env:
@@ -109,7 +118,8 @@ jobs:
           HEAD_SHA: ${{ steps.pr.outputs.head }}
         run: |
           python scripts/vi_review.py report --pr "$PR" --base "$BASE" --head "$HEAD_SHA" \
-            --base-tree "$RUNNER_TEMP/trees/base" --head-tree "$RUNNER_TEMP/trees/head" --out "$RUNNER_TEMP/report"
+            --base-tree "$RUNNER_TEMP/trees/base" --head-tree "$RUNNER_TEMP/trees/head" --out "$RUNNER_TEMP/report" \
+            --commits --reuse "$RUNNER_TEMP/previous"
 
       - uses: actions/upload-artifact@v7
         if: steps.pr.outputs.pr

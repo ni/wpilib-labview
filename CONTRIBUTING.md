@@ -48,10 +48,11 @@ See [GitHub's official documentation](https://help.github.com/articles/using-pul
 GitHub can't show what changed in a VI, so each pull request that changes LabVIEW files gets a VI review:
 before and after views of its VIs and controls (block diagram, front panel, connector pane and properties),
 made by [lvkit](https://github.com/pragmatest-dev/lvkit) without LabVIEW and published on the repository's
-GitHub Pages site. A comment on the pull request and its "VI review" status link to it.
+GitHub Pages site, for the whole pull request and for each of its commits against its parent. A comment on
+the pull request and its "VI review" status link to it.
 
 - In a VI's view, select a change, choose **Copy link to change N** and paste the link in a comment on the
-  file in **Files changed**.
+  file in **Files changed**, or on the commit in a commit's review.
 - lvkit can miss changes (some data type changes, for one), so "no differences found" doesn't mean a file is
   the same. Open a VI in LabVIEW when it matters.
 - The **VI Review** workflow (`.github/workflows/vi-review.yml`) runs for the pull request and triggers

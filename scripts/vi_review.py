@@ -7,15 +7,20 @@
         Lists the LabVIEW files changed from REV to REV, as Markdown.
 
     python3 scripts/vi_review.py report --pr N --base SHA --head SHA --base-tree DIR --head-tree DIR --out DIR
+                                        [--commits [--reuse DIR]]
         Runs lvkit (installed in this Python) on each changed VI and control: a diff of one that changed, a
         view of one that was added, and its front panels when lvkit can't draw its diagram (a global VI). The
         trees are checkouts of the two commits. DIR gets report.json and the views, views/<id>.lvkit.gz
-        (or views/<id>-before.lvkit.gz and -after for front panels).
+        (or views/<id>-before.lvkit.gz and -after for front panels). With --commits, it also reviews each
+        commit against its parent into DIR/commits/<sha>/, copying the ones in --reuse made the same way.
+
+    python3 scripts/vi_review.py previous --pr N --out DIR
+        In GitHub Actions, downloads into DIR the pull request's last review by this workflow, if any.
 
     python3 scripts/vi_review.py site --reports DIR --out DIR [--repo OWNER/NAME] [--require PR/SHA]
         Builds the site from the reports in DIR's folders: a page for each report (the latest few of each
-        pull request), an index of them, and a viewer page for each view. With gh, it names the pull requests.
-        With --require, it fails unless the site has that review.
+        pull request) and each of their commits' reviews, an index of them, and a viewer page for each view.
+        With gh, it names the pull requests. With --require, it fails unless the site has that review.
 
     python3 scripts/vi_review.py collect --out DIR
         In GitHub Actions, downloads into DIR the reports of other runs of this workflow that the site keeps.
@@ -54,6 +59,7 @@ ASSETS = ROOT / "scripts" / "vi-review-site"
 VIEWED = {".vi", ".vim", ".vit", ".ctl"}  # what lvkit diffs and renders
 LABVIEW = VIEWED | {".ctt", ".lvclass", ".lvlib", ".lvproj", ".xctl", ".xnode", ".lvsc", ".mnu", ".rch", ".llb"}
 KEEP_PER_PR = 3                  # reports kept for each pull request, its latest commits
+MAX_COMMITS = 50                 # a pull request's commits reviewed one by one; later ones are only listed
 SITE_LIMIT = 900 * 1024 * 1024   # a GitHub Pages site can't be over 1 GB
 CHANGE_LINES = 200               # changes listed for one file; its view shows all of them
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -415,36 +421,117 @@ def panels_view(entry, sides, lvkit, work, views, vid):
     return entry
 
 
-def cmd_report(args):
-    from importlib.metadata import version
-
-    out = Path(args.out)
+def make_report(pr, base, head, base_tree, head_tree, out, max_views, workers, kind="pr", subject=""):
+    """Reviews the LabVIEW files changed from base to head into out (report.json and views/)."""
     views = out / "views"
     views.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="vi-review-"))
-    lvkit = Lvkit(Path(args.base_tree).resolve(), Path(args.head_tree).resolve())
-    changes = changed_files(args.base, args.head)
+    lvkit = Lvkit(Path(base_tree).resolve(), Path(head_tree).resolve())
+    changes = changed_files(base, head)
     viewable = [c for c in changes if c.change != "deleted" and Path(c.path).suffix.lower() in VIEWED]
-    skipped = {c.path for c in viewable[args.max_views:]}
+    skipped = {c.path for c in viewable[max_views:]}
 
     def review(c):
         if c.path in skipped:
-            return new_entry(c, "not shown", f"Only the first {args.max_views} VIs and controls are shown")
+            return new_entry(c, "not shown", f"Only the first {max_views} VIs and controls are shown")
         return review_file(c, lvkit, work, views)
 
     files = []
-    with concurrent.futures.ThreadPoolExecutor(args.workers) as pool:
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
         for n, entry in enumerate(pool.map(review, changes), 1):
             health_note = f" ({entry['health']})" if entry["health"] else ""
             print(f"[{n}/{len(changes)}] {entry['path']}: {entry['result']}{health_note}", flush=True)
             files.append(entry)
-    report = {"format": 1, "pr": args.pr, "base": args.base, "head": args.head, "lvkit": version("lvkit"),
+    report = {"format": 1, "kind": kind, "pr": pr, "base": base, "head": head, "subject": subject,
+              "lvkit": lvkit_version(), "generator": generator(),
               "made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "files": files}
-    (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(lvkit.caches, ignore_errors=True)
-    failed = sum(f["result"] == "failed" for f in files)
-    print(f"Reviewed {len(files)} LabVIEW files, {failed} failed")
+    return report
+
+
+def lvkit_version():
+    from importlib.metadata import version
+    return version("lvkit")
+
+
+def generator():
+    """What makes a report, this script and lvkit: a commit's review is reused only from the same."""
+    return f"{hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]}-lvkit-{lvkit_version()}"
+
+
+def pr_commits(base, head):
+    """The commits from base to head, oldest first: (sha, parent shas, subject)."""
+    log = git("log", "--topo-order", "--reverse", "--format=%H %P%x00%s%x00", f"{base}..{head}")
+    fields = log.decode("utf-8", "replace").split("\x00")
+    return [(ids.split()[0], ids.split()[1:], subject) for ids, subject in zip(fields[0::2], fields[1::2])
+            if ids.strip()]
+
+
+def checkout(tree, sha):
+    """Checks out sha in the worktree tree, only to read: no symbolic links (they could point lvkit at the
+    runner's own files), no LFS downloads."""
+    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
+    config = ["-c", "core.symlinks=false", "-c", "core.longpaths=true"]
+    if tree.exists():
+        subprocess.run(["git", "-C", str(tree), *config, "checkout", "-q", "--detach", "-f", sha], check=True, env=env)
+        subprocess.run(["git", "-C", str(tree), "clean", "-qfdx"], check=True)
+    else:
+        subprocess.run(["git", "-C", str(ROOT), *config, "worktree", "add", "-q", "--detach", str(tree), sha],
+                       check=True, env=env)
+
+
+def reusable(folder, sha):
+    """Whether folder has a review of commit sha made the way this run would make it."""
+    try:
+        report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return report.get("kind") == "commit" and report.get("head") == sha and report.get("generator") == generator()
+
+
+def cmd_report(args):
+    out = Path(args.out)
+    report = make_report(args.pr, args.base, args.head, args.base_tree, args.head_tree, out, args.max_views,
+                         args.workers)
+    failed = sum(f["result"] == "failed" for f in report["files"])
+    print(f"Reviewed {len(report['files'])} LabVIEW files, {failed} failed")
+    if args.commits:
+        report["commits"] = review_commits(args, out)
+    (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+
+
+def review_commits(args, out):
+    """Reviews each of the pull request's commits against its parent into out/commits/<sha>/, reusing the
+    reviews in --reuse (the pull request's last review) of the commits it still has; a list of them."""
+    trees = Path(tempfile.mkdtemp(prefix="vi-review-trees-"))
+    commits, reused = [], 0
+    for i, (sha, parents, subject) in enumerate(pr_commits(args.base, args.head)):
+        entry = {"sha": sha, "subject": subject, "merge": len(parents) > 1, "reviewed": False}
+        commits.append(entry)
+        if len(parents) != 1 or i >= MAX_COMMITS:
+            continue
+        dest = out / "commits" / sha
+        previous = Path(args.reuse) / "commits" / sha if args.reuse else None
+        if previous and reusable(previous, sha):
+            shutil.copytree(previous, dest)
+            reused += 1
+        else:
+            print(f"Commit {sha[:7]} {subject}", flush=True)
+            if any(Path(c.path).suffix.lower() in VIEWED and c.change != "deleted"
+                   for c in changed_files(parents[0], sha)):
+                checkout(trees / "a", parents[0])
+                checkout(trees / "b", sha)
+            report = make_report(args.pr, parents[0], sha, trees / "a", trees / "b", dest, args.max_views,
+                                 args.workers, kind="commit", subject=subject)
+            (dest / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+        entry["reviewed"] = True
+    for tree in (trees / "a", trees / "b"):
+        if tree.exists():
+            subprocess.run(["git", "-C", str(ROOT), "worktree", "remove", "--force", str(tree)], check=False)
+    shutil.rmtree(trees, ignore_errors=True)
+    print(f"Reviewed {sum(c['reviewed'] for c in commits)} of {len(commits)} commits, {reused} from the last review")
+    return commits
 
 
 # Site
@@ -488,23 +575,38 @@ def checked(report, folder):
                       "partial": f.get("partial") is True,
                       "counts": counts, "changes": changes, "problem": problem})
     lvkit = str(report.get("lvkit", ""))
-    return {"pr": pr, "base": report["base"], "head": report["head"],
+    kind = report.get("kind", "pr")
+    if kind not in ("pr", "commit"):
+        raise ValueError(f"bad kind {kind!r}")
+    commits = []
+    for c in (report.get("commits") or [])[:500]:
+        if not (isinstance(c, dict) and SHA.fullmatch(str(c.get("sha")))):
+            raise ValueError("bad commit entry")
+        commits.append({"sha": c["sha"], "subject": text(c.get("subject", ""), 300),
+                        "merge": c.get("merge") is True, "reviewed": c.get("reviewed") is True})
+    return {"kind": kind, "pr": pr, "base": report["base"], "head": report["head"],
+            "subject": text(report.get("subject", ""), 300),
             "lvkit": lvkit if re.fullmatch(r"[\w.+-]{1,40}", lvkit) else "",
-            "made": made, "files": files, "folder": folder}
+            "made": made, "files": files, "commits": commits, "folder": folder}
 
 
 def load_reports(folder):
-    reports = {}
-    for path in sorted(Path(folder).glob("*/report.json")):
+    """The pull request reviews in folder's folders, and their commits' reviews by commit."""
+    reports, commits = {}, {}
+    for path in sorted([*Path(folder).glob("*/report.json"), *Path(folder).glob("*/commits/*/report.json")]):
         try:
             report = checked(json.loads(path.read_text(encoding="utf-8")), path.parent)
+            if (report["kind"] == "commit") != (path.parent.parent.name == "commits"):
+                raise ValueError(f"a {report['kind']} review in the wrong place")
+            if report["kind"] == "commit" and path.parent.name != report["head"]:
+                raise ValueError("a commit's review in another commit's folder")
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             print(f"::warning::Skipping {path}: {e}")
             continue
-        key = (report["pr"], report["head"])
-        if key not in reports or reports[key]["made"] < report["made"]:
-            reports[key] = report
-    return list(reports.values())
+        found, key = (commits, report["head"]) if report["kind"] == "commit" else (reports, (report["pr"], report["head"]))
+        if key not in found or found[key]["made"] < report["made"]:
+            found[key] = report
+    return list(reports.values()), commits
 
 
 def pull_requests(repo, numbers):
@@ -578,10 +680,8 @@ CAVEAT = ("lvkit reads VIs without LabVIEW, and it can miss changes: “no diffe
           "mean the VI is broken. Open a VI in LabVIEW to be sure.")
 
 
-def report_page(report, repo, pr_info, newer):
-    pr, head = report["pr"], report["head"]
-    title = pr_info.get("title", "")
-    pull = f"https://github.com/{repo}/pull/{pr}"
+def files_table(report):
+    """A review's summary line and table of files."""
     rows = []
     for f in sorted_files(report["files"]):
         path = esc(f["path"])
@@ -629,7 +729,38 @@ def report_page(report, repo, pr_info, newer):
         health_note = f'<div class="health">{esc(f["health"])}</div>' if f["health"] else ""
         rows.append(f'<tr class="{esc(f["result"].replace(" ", "-"))}"><td class="path">{path}{note}{listed}</td>'
                     f'<td>{esc(f["result"])}{health_note}</td>{counts}<td>{link}</td></tr>')
-    totals = summary(report["files"])
+    heads = "".join(f'<th title="{t}">{h}</th>' for h, t in zip(("Diagram", "Panel", "VI", "Look"), COUNT_TITLES))
+    table = (f'<table>\n<thead><tr><th>File</th><th>Result</th>{heads}<th></th></tr></thead>\n<tbody>\n'
+             f'{chr(10).join(rows)}\n</tbody>\n</table>' if rows else "")
+    return f'<p>{esc(summary(report["files"])) or "No LabVIEW files changed."}</p>\n{table}'
+
+
+def commits_table(report, commit_reviews, root):
+    """A pull request review's list of its commits, each with its own review."""
+    rows = []
+    for n, c in enumerate(report["commits"], 1):
+        review = commit_reviews.get(c["sha"])
+        if c["merge"]:
+            result, link = "a merge, not reviewed", ""
+        elif review:
+            result = summary(review["files"]) or "no LabVIEW files changed"
+            link = f'<a href="{root}commit/{c["sha"]}/">Review</a>'
+        else:
+            result = "not reviewed" if not c["reviewed"] else "its review isn't on the site"
+            link = ""
+        rows.append(f'<tr><td class="n">{n}</td><td class="path">{c["sha"][:7]}</td><td>{esc(c["subject"])}</td>'
+                    f'<td>{esc(result)}</td><td>{link}</td></tr>')
+    if not rows:
+        return ""
+    return ('<h2>By commit</h2>\n<p>Each commit compared with its parent.</p>\n<table>\n<thead><tr><th></th>'
+            '<th>Commit</th><th>Subject</th><th>LabVIEW files</th><th></th></tr></thead>\n<tbody>\n'
+            f'{chr(10).join(rows)}\n</tbody>\n</table>')
+
+
+def report_page(report, repo, pr_info, newer, commit_reviews):
+    pr, head = report["pr"], report["head"]
+    title = pr_info.get("title", "")
+    pull = f"https://github.com/{repo}/pull/{pr}"
     newer_note = (f'<p class="note">This is an older commit of the pull request. '
                   f'<a href="../{newer}/">The latest review</a></p>' if newer else "")
     body = f"""<body>
@@ -641,17 +772,29 @@ def report_page(report, repo, pr_info, newer):
 copy the link to it and put it in a comment on the file in the pull request's
 <a href="{pull}/files">Files changed</a>.</p>
 {newer_note}<p class="note">{esc(CAVEAT)}</p>
-<p>{esc(totals) or "No LabVIEW files changed."}</p>
-<table>
-<thead><tr><th>File</th><th>Result</th>{"".join(f'<th title="{t}">{h}</th>' for h, t in zip(("Diagram", "Panel", "VI", "Look"), COUNT_TITLES))}
-<th></th></tr></thead>
-<tbody>
-{chr(10).join(rows)}
-</tbody>
-</table>
+{files_table(report)}
+{commits_table(report, commit_reviews, "../../../")}
 </main>
 </body>"""
     return page(f"VI review of #{pr} at {head[:7]}", body, "../../../assets/")
+
+
+def commit_page(report, repo, pr_info):
+    pr, sha = report["pr"], report["head"]
+    commit = f"https://github.com/{repo}/pull/{pr}/commits/{sha}"
+    body = f"""<body>
+<main>
+<nav><a href="../../">VI reviews</a> › <a href="../../pr/{pr}/">#{pr}</a> {esc(pr_info.get("title", ""))}</nav>
+<h1>VI review of commit <a href="{commit}">{sha[:7]}</a></h1>
+<p><b>{esc(report["subject"])}</b></p>
+<p class="meta">{sha[:7]} compared with its parent, {report["base"][:7]}, by lvkit {esc(report["lvkit"])} on
+{report["made"]:%Y-%m-%d %H:%M} UTC. To comment on a change, open its view, select the change, copy the link to it
+and put it in a comment on the file in <a href="{commit}">the commit</a> in the pull request.</p>
+<p class="note">{esc(CAVEAT)}</p>
+{files_table(report)}
+</main>
+</body>"""
+    return page(f"VI review of {sha[:7]} ({shorten(report['subject'], 60)})", body, "../../assets/")
 
 
 def view_files(view, frames):
@@ -661,6 +804,11 @@ def view_files(view, frames):
 
 def viewer_page(report, f, repo):
     pr = report["pr"]
+    if report["kind"] == "commit":
+        root, back = "../../", f"{report['head'][:7]} VI review"
+        files = f"https://github.com/{repo}/pull/{pr}/commits/{report['head']}"
+    else:
+        root, back, files = "../../../", f"#{pr} VI review", f"https://github.com/{repo}/pull/{pr}/files"
     name = f["path"].rsplit("/", 1)[-1]
     stem = re.sub(r"[^\w.-]+", "_", Path(name).stem)
     if f["frames"]:
@@ -679,14 +827,14 @@ def viewer_page(report, f, repo):
                  f'<a id="download-0" download="{esc(download)}" hidden>Download</a>\n')
     body = f"""<body class="viewer">
 <header>
-<a href="./">#{pr} VI review</a>
+<a href="./">{esc(back)}</a>
 <span class="path" title="{esc(f["path"])}">{esc(f["path"])}</span>
 <span id="status">Loading…</span>
-{tools}<a href="https://github.com/{repo}/pull/{pr}/files">Files changed</a>
+{tools}<a href="{files}">{"Commit" if report["kind"] == "commit" else "Files changed"}</a>
 </header>
 {frames}
 </body>"""
-    return page(f"{name}: VI review of #{pr}", body, "../../../assets/", scripts=True)
+    return page(f"{name}: VI review of #{pr}", body, f"{root}assets/", scripts=True)
 
 
 def cmd_site(args):
@@ -697,7 +845,7 @@ def cmd_site(args):
     shutil.copytree(ASSETS, site / "assets")
     (out / "index.html").write_text(redirect("vi-review/"), encoding="utf-8")
 
-    reports = load_reports(args.reports)
+    reports, commit_reviews = load_reports(args.reports)
     info = pull_requests(args.repo, sorted({r["pr"] for r in reports}))
     required = tuple(args.require.split("/")) if args.require else None
     # This run's review first, so the site never leaves it out; then each pull request's review of its head
@@ -718,20 +866,35 @@ def cmd_site(args):
     if required and not any((str(r["pr"]), r["head"]) == required for r in kept):
         sys.exit(f"::error::The site leaves out the review of #{required[0]} at {required[1][:7]}, so it can't be "
                  f"linked; is it valid, and under the size limit?")
+    # The reviews of the kept reviews' commits, while there's room
+    commits = {}
+    for report in kept:
+        for c in report["commits"]:
+            review = commit_reviews.get(c["sha"])
+            if review and c["sha"] not in commits:
+                views = sum(p.stat().st_size for p in (review["folder"] / "views").glob("*.lvkit.gz"))
+                if size + views <= SITE_LIMIT:
+                    size += views
+                    commits[c["sha"]] = review
+
+    def write_review(review, folder, page_html):
+        folder.mkdir(parents=True)
+        (folder / "index.html").write_text(page_html, encoding="utf-8")
+        for f in review["files"]:
+            if f["view"]:
+                for name in view_files(f["view"], f["frames"]):
+                    shutil.copyfile(review["folder"] / "views" / name, folder / name)
+                (folder / f"{f['view']}.html").write_text(viewer_page(review, f, args.repo), encoding="utf-8")
 
     latest = {}
     for report in kept:  # each pull request's latest first
         pr, head = report["pr"], report["head"]
         latest.setdefault(pr, head)
-        folder = site / "pr" / str(pr) / head
-        folder.mkdir(parents=True)
         newer = latest[pr] if latest[pr] != head else None
-        (folder / "index.html").write_text(report_page(report, args.repo, info.get(pr, {}), newer), encoding="utf-8")
-        for f in report["files"]:
-            if f["view"]:
-                for name in view_files(f["view"], f["frames"]):
-                    shutil.copyfile(report["folder"] / "views" / name, folder / name)
-                (folder / f"{f['view']}.html").write_text(viewer_page(report, f, args.repo), encoding="utf-8")
+        write_review(report, site / "pr" / str(pr) / head,
+                     report_page(report, args.repo, info.get(pr, {}), newer, commits))
+    for sha, review in commits.items():
+        write_review(review, site / "commit" / sha, commit_page(review, args.repo, info.get(review["pr"], {})))
     for pr, head in latest.items():
         (site / "pr" / str(pr) / "index.html").write_text(redirect(f"{head}/"), encoding="utf-8")
 
@@ -758,43 +921,60 @@ def cmd_site(args):
 </main>
 </body>"""
     (site / "index.html").write_text(page("VI reviews", body, "assets/"), encoding="utf-8")
-    print(f"Site: {len(kept)} reviews of {len(latest)} pull requests, {size / 1024 / 1024:.1f} MB of views")
+    print(f"Site: {len(kept)} reviews of {len(latest)} pull requests and {len(commits)} of their commits, "
+          f"{size / 1024 / 1024:.1f} MB of views")
+
+
+class Reviews:
+    """The reviews other runs of this workflow made, as artifacts (in GitHub Actions, with gh)."""
+
+    def __init__(self, repo):
+        self.repo, self.this_run = repo, os.environ["GITHUB_RUN_ID"]
+        self.workflow = self.gh(f"repos/{repo}/actions/runs/{self.this_run}")["workflow_id"]
+        self.verdicts = {}
+
+    def gh(self, *call, raw=False):
+        out = subprocess.run(["gh", "api", *call], capture_output=True, check=True, timeout=300).stdout
+        return out if raw else json.loads(out)
+
+    def by_pr(self):
+        """Each pull request's artifacts by commit, newest first, from runs on this repository but this one
+        (a run of a pull request from a fork is never this workflow's)."""
+        lines = subprocess.run(["gh", "api", "--paginate", f"repos/{self.repo}/actions/artifacts?per_page=100", "--jq",
+                                '.artifacts[] | select((.expired | not) and (.name | startswith("vi-review-")))'],
+                               capture_output=True, text=True, check=True, timeout=600).stdout.splitlines()
+        found = {}
+        for artifact in sorted(map(json.loads, lines), key=lambda a: a["created_at"], reverse=True):
+            m = re.fullmatch(r"vi-review-([0-9]+)-([0-9a-f]{40})", artifact["name"])
+            run = artifact["workflow_run"]
+            if m and str(run["id"]) != self.this_run and run.get("head_repository_id") == run.get("repository_id"):
+                found.setdefault(int(m[1]), {}).setdefault(m[2], []).append(artifact)
+        return found
+
+    def ours(self, artifact):
+        """Whether this workflow made an artifact: a pull request's own runs can upload one of any name."""
+        run_id = artifact["workflow_run"]["id"]
+        if run_id not in self.verdicts:
+            run = self.gh(f"repos/{self.repo}/actions/runs/{run_id}")
+            self.verdicts[run_id] = (run["workflow_id"] == self.workflow
+                                     and run["event"] in ("workflow_run", "workflow_dispatch")
+                                     and run["head_repository"]["full_name"] == self.repo)
+            if not self.verdicts[run_id]:
+                print(f"::warning::Skipping the artifacts of run {run_id}: it isn't this workflow's")
+        return self.verdicts[run_id]
+
+    def download(self, artifact, folder):
+        data = self.gh(f"repos/{self.repo}/actions/artifacts/{artifact['id']}/zip", raw=True)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            z.extractall(folder)
 
 
 def cmd_collect(args):
     """Downloads the reviews the site keeps, each pull request's latest few, from this workflow's runs."""
-    repo, this_run = args.repo, os.environ["GITHUB_RUN_ID"]
-
-    def gh(*call, raw=False):
-        out = subprocess.run(["gh", "api", *call], capture_output=True, check=True, timeout=300).stdout
-        return out if raw else json.loads(out)
-
-    workflow = gh(f"repos/{repo}/actions/runs/{this_run}")["workflow_id"]
-    lines = subprocess.run(["gh", "api", "--paginate", f"repos/{repo}/actions/artifacts?per_page=100", "--jq",
-                            '.artifacts[] | select((.expired | not) and (.name | startswith("vi-review-")))'],
-                           capture_output=True, text=True, check=True, timeout=600).stdout.splitlines()
-    newest = {}  # each pull request's artifacts by commit, newest first, from runs on this repository
-    for artifact in sorted(map(json.loads, lines), key=lambda a: a["created_at"], reverse=True):
-        m = re.fullmatch(r"vi-review-([0-9]+)-([0-9a-f]{40})", artifact["name"])
-        run = artifact["workflow_run"]
-        if m and str(run["id"]) != this_run and run.get("head_repository_id") == run.get("repository_id"):
-            newest.setdefault(int(m[1]), {}).setdefault(m[2], []).append(artifact)
-
-    verdicts = {}
-
-    def ours(run_id):
-        """Whether a run is this workflow's: a pull request's own runs can upload an artifact of any name."""
-        if run_id not in verdicts:
-            run = gh(f"repos/{repo}/actions/runs/{run_id}")
-            verdicts[run_id] = (run["workflow_id"] == workflow and run["event"] in ("workflow_run", "workflow_dispatch")
-                                and run["head_repository"]["full_name"] == repo)
-            if not verdicts[run_id]:
-                print(f"::warning::Skipping the artifacts of run {run_id}: it isn't this workflow's")
-        return verdicts[run_id]
-
-    for pr, heads in sorted(newest.items()):
+    reviews = Reviews(args.repo)
+    for pr, heads in sorted(reviews.by_pr().items()):
         try:
-            current = gh(f"repos/{repo}/pulls/{pr}")["head"]["sha"]
+            current = reviews.gh(f"repos/{args.repo}/pulls/{pr}")["head"]["sha"]
         except (subprocess.SubprocessError, KeyError, ValueError):
             current = None
         # The pull request's head commit first, however late its review finished, then the newest
@@ -802,16 +982,30 @@ def cmd_collect(args):
         order.sort(key=lambda h: h != current)
         kept = 0
         for head in order:
-            artifact = next((a for a in heads[head] if ours(a["workflow_run"]["id"])), None)
+            artifact = next((a for a in heads[head] if reviews.ours(a)), None)
             if artifact is None:
                 continue
-            folder = Path(args.out) / str(artifact["id"])
-            with zipfile.ZipFile(io.BytesIO(gh(f"repos/{repo}/actions/artifacts/{artifact['id']}/zip", raw=True))) as z:
-                z.extractall(folder)
+            reviews.download(artifact, Path(args.out) / str(artifact["id"]))
             print(f"#{pr} at {head[:7]}: run {artifact['workflow_run']['id']}")
             kept += 1
             if kept == KEEP_PER_PR:
                 break
+
+
+def cmd_previous(args):
+    """Downloads the pull request's last review, if any, for its commits' reviews to be reused."""
+    try:
+        reviews = Reviews(args.repo)
+        artifacts = sorted((a for arts in reviews.by_pr().get(args.pr, {}).values() for a in arts),
+                           key=lambda a: a["created_at"], reverse=True)
+        artifact = next((a for a in artifacts if reviews.ours(a)), None)
+        if artifact:
+            reviews.download(artifact, Path(args.out))
+            print(f"The last review of #{args.pr}: {artifact['name']}, run {artifact['workflow_run']['id']}")
+        else:
+            print(f"#{args.pr} has no earlier review")
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+        print(f"::warning::Couldn't get the last review of #{args.pr}, so every commit is reviewed again: {e}")
 
 
 def cmd_comment(args):
@@ -837,6 +1031,25 @@ def cmd_comment(args):
             print(f"| [{code(f['path'])}]({url}{f['view']}.html) | {result_text(f)} | {numbers} |")
         if len(viewed) > args.rows:
             print(f"\nand [{len(viewed) - args.rows} more]({url}).")
+    if report["commits"]:
+        # The commits' reviews are beside the pull request's: <site>/vi-review/commit/<sha>/
+        site = re.sub(r"pr/[0-9]+/[0-9a-f]{40}/$", "", url)
+        print("\n**By commit**, each compared with its parent:\n")
+        for n, c in enumerate(report["commits"][:args.rows], 1):
+            folder = Path(args.report) / "commits" / c["sha"]
+            try:
+                review = checked(json.loads((folder / "report.json").read_text(encoding="utf-8")), folder)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                review = None
+            if c["merge"]:
+                result = "a merge, not reviewed"
+            elif review:
+                result = f"[{summary(review['files']) or 'no LabVIEW files changed'}]({site}commit/{c['sha']}/)"
+            else:
+                result = "not reviewed"
+            print(f"{n}. {c['sha'][:7]} {code(c['subject'])}: {result}")
+        if len(report["commits"]) > args.rows:
+            print(f"\nand {len(report['commits']) - args.rows} more commits in [the review]({url}).")
     print(f"\n<sub>{CAVEAT}</sub>")
 
 
@@ -858,7 +1071,15 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--max-views", type=int, default=500, help="the most VIs and controls to view")
     p.add_argument("--workers", type=int, default=os.cpu_count() or 4)
+    p.add_argument("--commits", action="store_true", help="also review each commit against its parent")
+    p.add_argument("--reuse", metavar="DIR", help="an earlier review of the pull request, with its commits' reviews")
     p.set_defaults(run=cmd_report)
+
+    p = commands.add_parser("previous", help="download a pull request's last review (in GitHub Actions)")
+    p.add_argument("--pr", type=int, required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ni/wpilib-labview"))
+    p.set_defaults(run=cmd_previous)
 
     p = commands.add_parser("site", help="build the site from reports")
     p.add_argument("--reports", required=True, help="a folder of report folders")
