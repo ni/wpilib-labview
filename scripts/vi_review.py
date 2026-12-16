@@ -1277,10 +1277,13 @@ def untrusted(text, limit=1500):
 
 
 def clean_answer(text):
-    """Whether Copilot's answer about a VI ends in its "found nothing" (it may explain why first, or list
-    constants to check after it)."""
-    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("Check:")]
-    return bool(lines) and lines[-1].rstrip(".") == "No problems found"
+    """Whether Copilot's answer about a VI is its "found nothing": its first line (vi_ai_review.py asks for
+    "Problems:" or "No problems found."), else its last line apart from Check: lines."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if lines and lines[0].rstrip(".:") in ("Problems", "No problems found"):
+        return lines[0].startswith("No problems found")
+    lines = [line for line in lines if not line.startswith("Check:")]
+    return not lines or lines[-1].rstrip(".") == "No problems found"
 
 
 def copilot_notes(path, report, url):
@@ -1312,10 +1315,10 @@ def copilot_notes(path, report, url):
         elif clean_answer(text):
             clean.append(v["path"])
             check = re.search(r"(?m)^Check:.*$", text)
-            if check:
+            if check and not re.fullmatch(r"Check:\s*(none|n/a)?\.?\s*", check.group(0), re.I):
                 print(f"{name(v['path'])}: {untrusted(check.group(0), 400)}\n")
         else:
-            print(f"{name(v['path'])}\n\n{untrusted(text)}\n")
+            print(f"{name(v['path'])}\n\n{untrusted(re.sub(r'^\s*Problems:\s*', '', text))}\n")
     cross = notes.get("cross")
     if isinstance(cross, str) and cross.strip() and "No cross-VI problems found" not in cross:
         print(f"**Across VIs**\n\n{untrusted(cross, 3000)}\n")
