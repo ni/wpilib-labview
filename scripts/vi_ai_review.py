@@ -24,14 +24,19 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
 import zipfile
 from pathlib import Path
 
 import fetch_natives
+from lvkit.codegen.ast_utils import module_part
+from lvkit.vi_files import vi_module_stem
 
 REVIEWED = {".vi", ".vim", ".vit"}  # what lvkit translates into Python
-# A command-line argument's limit (Linux: 128 KiB; Windows: 32767 characters for the whole command)
-PROMPT_LIMIT = 24000 if os.name == "nt" else 100000
+# A command-line argument's limit: Linux counts bytes (128 KiB for one argument), Windows UTF-16 characters
+# (32767 for the whole command)
+PROMPT_LIMIT = 24000 if os.name == "nt" else 120000
+NATIVE_SOURCE_LIMIT = 4 * 1024 * 1024  # the most of a wheel's phoenix_native.py that's read
 NO_PROBLEMS = "No problems found"
 NO_CROSS = "No cross-VI problems found"
 
@@ -97,14 +102,16 @@ class Lvkit:
         self.caches = Path(tempfile.mkdtemp(prefix="lvkit-"))
 
     def generate(self, vi, out, libraries):
+        """Whether lvkit translated vi into out (it can leave out what it doesn't know: exit status 3)."""
         if not hasattr(self.local, "cache"):
             self.local.cache = Path(tempfile.mkdtemp(dir=self.caches))
         env = dict(os.environ, LVKIT_CACHE_DIR=str(self.local.cache))
         try:
-            subprocess.run([sys.executable, "-m", "lvkit", "generate", str(vi), "-o", str(out), "--load-mode",
-                            "minimal", *libraries], env=env, capture_output=True, timeout=600)
+            run = subprocess.run([sys.executable, "-m", "lvkit", "generate", str(vi), "-o", str(out), "--load-mode",
+                                  "minimal", *libraries], env=env, capture_output=True, timeout=600)
         except subprocess.TimeoutExpired:
-            pass
+            return False
+        return run.returncode in (0, 3)
 
 
 def libraries(tree):
@@ -115,14 +122,18 @@ def libraries(tree):
 
 def translate(lvkit, vi, out, options):
     """lvkit's Python for vi: its own module's text, the signatures of what it calls (subVIs and Call Library
-    nodes, with the results' fields), and the names of the C functions it and its subVIs call."""
-    lvkit.generate(vi, out, options)
-    stem = re.sub(r"[^a-z0-9]", "", Path(vi).stem.lower())
+    nodes, with the results' fields), and the names of the C functions it and its subVIs call; None if lvkit
+    couldn't translate it."""
+    if not lvkit.generate(vi, out, options):
+        return None
+    # Its own module, as lvkit names it (Test TalonFX.vi -> test_talonfx, X.vim -> x_vim): at the package's
+    # top, or under vilib/ for a VI in an add-on's vi.lib
+    stem = module_part(vi_module_stem(Path(vi).name))
     modules = sorted(Path(out).rglob("*.py"), key=lambda m: (len(m.parts), m))
-    # Its own module (lvkit's name for it, Test TalonFX -> test_talonfx): at the package's top, or under vilib/
-    # for a VI in an add-on's vi.lib
-    main = next((m for m in modules if re.sub(r"[^a-z0-9]", "", m.stem.lower()) == stem), None)
-    text = main.read_text(encoding="utf-8") if main else ""
+    main = next((m for m in modules if m.stem == stem), None)
+    if main is None:
+        return None
+    text = main.read_text(encoding="utf-8")
     signatures, functions = [], set()
     for m in modules:
         if m.stem in ("__init__", "errors", "live_io", "panels", "variants"):
@@ -133,17 +144,20 @@ def translate(lvkit, vi, out, options):
             if called:
                 functions.add(called.group(1))
             if line.startswith("def ") and not line.startswith("def _"):
-                signatures.append(line.rstrip(":"))
-            elif "argtypes =" in line or "restype =" in line or re.match(r"\s+function = _\w+\(\)\['", line):
-                signatures.append("    " + line.strip())
+                signatures.append([line.rstrip(":")])
+            elif re.match(r"\s+function = _\w+\(\)\['", line):
+                signatures.append(["    " + line.strip()])
+            elif ("argtypes =" in line or "restype =" in line) and signatures:
+                signatures[-1].append("    " + line.strip())
             elif re.match(r"class \w+Result:", line):
                 result = True
-                signatures.append(line)
+                signatures.append([line])
             elif result and re.match(r"\s+\w+: ", line):
-                signatures.append(line)
+                signatures[-1].append(line)
             else:
                 result = False
-    return text, signatures, functions
+    # Blocks (a def or class with its lines), so that two classes with the same field both keep it
+    return text, ["\n".join(block) for block in signatures], functions
 
 
 def readable(lines):
@@ -152,16 +166,39 @@ def readable(lines):
             if not re.match(r"\w+\.(panel|tags|window_title|vi_type|help_url|clone_name)\b", line)]
 
 
-def ctypes_sources():
-    """The Python sources of the vendor packages natives.json pins that declare their C API for ctypes
-    (phoenix6's phoenix_native.py), from the wheels fetch_natives downloads and checks."""
+def ctypes_sources(head):
+    """The Python sources of the vendor packages the pull request's natives.json pins that declare their C API
+    for ctypes (phoenix6's phoenix_native.py), so a pull request that changes the package is read against its
+    own declarations. Its manifest is the pull request's, so a wheel is downloaded only over https from a host
+    main's natives.json already downloads from, and only when it matches its pinned sha256; others are left
+    out, and so are their declarations."""
+    trusted = fetch_natives.load_manifest()
+    hosts = {urllib.parse.urlsplit(info["url"]).hostname
+             for wheel in trusted.get("wheels", []) for info in wheel["files"].values()}
+    try:
+        manifest = json.loads((Path(head) / "natives.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = trusted
     sources = []
-    for wheel in fetch_natives.load_manifest().get("wheels", []):
-        info = wheel["files"].get("linuxx86-64") or next(iter(wheel["files"].values()))
-        path = fetch_natives.verified_file(info["url"], fetch_natives.wheel_cache(wheel, info["url"]),
-                                           info.get("sha256"), f"{wheel['name']} {wheel['version']}")
-        with zipfile.ZipFile(path) as archive:
-            sources += [archive.read(n).decode("utf-8") for n in archive.namelist() if n.endswith("/phoenix_native.py")]
+    for wheel in manifest.get("wheels", []) if isinstance(manifest, dict) else []:
+        files = wheel.get("files") if isinstance(wheel, dict) else None
+        if not isinstance(files, dict) or not files:
+            continue
+        info = files.get("linuxx86-64") or next(iter(files.values()))
+        url, sha = str(info.get("url", "")), str(info.get("sha256", ""))
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme != "https" or parts.hostname not in hosts or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            print(f"Not reading {url}: not a pinned https download from {sorted(hosts)}", file=sys.stderr)
+            continue
+        try:
+            path = fetch_natives.verified_file(url, fetch_natives.CACHE / "wheels" / "by-sha256" / f"{sha}.whl", sha,
+                                               url.rsplit("/", 1)[-1])
+            with zipfile.ZipFile(path) as archive:
+                for member in archive.infolist():
+                    if member.filename.endswith("/phoenix_native.py") and member.file_size <= NATIVE_SOURCE_LIMIT:
+                        sources.append(archive.read(member).decode("utf-8", "replace"))
+        except (SystemExit, OSError, zipfile.BadZipFile) as error:
+            print(f"Not reading {url}: {error}", file=sys.stderr)
     return sources
 
 
@@ -199,6 +236,21 @@ def c_declarations(functions, python_sources, c_sources):
     return found
 
 
+def size(text):
+    """text's size as the command line's limit counts it: UTF-8 bytes on Linux, characters on Windows."""
+    return len(text) if os.name == "nt" else len(text.encode("utf-8"))
+
+
+def clip(prefix, text, limit=PROMPT_LIMIT):
+    """text cut so that prefix + text fits in limit (size)."""
+    room = limit - size(prefix)
+    if size(text) <= room:
+        return text
+    if os.name == "nt":
+        return text[:max(room, 0)]
+    return text.encode("utf-8")[:max(room, 0)].decode("utf-8", "ignore")
+
+
 def copilot(prompt, cwd, model=None, tools=()):
     """Copilot CLI's answer to prompt, run in cwd with only the given tools; None if it failed."""
     command = [os.environ.get("COPILOT", "copilot"), "-p", prompt, "-s", "--no-ask-user", "--no-custom-instructions",
@@ -208,7 +260,7 @@ def copilot(prompt, cwd, model=None, tools=()):
     try:
         run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=cwd,
                              timeout=600)
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, OSError):  # OSError: the command line too long (E2BIG), for one
         return None
     return run.stdout.strip() if run.returncode == 0 and run.stdout.strip() else None
 
@@ -256,16 +308,20 @@ def main():
     if waiting:
         work = Path(tempfile.mkdtemp(prefix="vi-ai-review-"))
         lvkit = Lvkit()
-        python_sources = ctypes_sources()
+        python_sources = ctypes_sources(head)
         c_sources = [p.read_text(encoding="utf-8", errors="replace") for p in sorted(head.glob("src/**/*"))
                      if p.suffix in (".c", ".cpp") and p.is_file() and not p.is_symlink()]
 
         def prepare(item):
+            """(f, section, declarations) for a VI to review, (f, None, None) when lvkit couldn't translate one
+            of its sides, None when the translations don't differ."""
             n, f = item
             old = base / f["old_path"] if f["result"] != "added" else None
-            before, _, called_before = (translate(lvkit, old, work / f"{n}-before", libraries(base)) if old
-                                        else ("", [], set()))
-            after, signatures, called = translate(lvkit, head / f["path"], work / f"{n}-after", libraries(head))
+            before = translate(lvkit, old, work / f"{n}-before", libraries(base)) if old else ("", [], set())
+            after = translate(lvkit, head / f["path"], work / f"{n}-after", libraries(head))
+            if before is None or after is None:
+                return f, None, None
+            (before, _, called_before), (after, signatures, called) = before, after
             diff = "\n".join(difflib.unified_diff(readable(before.splitlines()), readable(after.splitlines()),
                                                   "before", "after", lineterm="", n=6))
             if not diff:
@@ -279,25 +335,30 @@ def main():
             f, section, declarations = prepared
             material = intent + section + ("\n\n### The C libraries' declarations\n\n" + "\n\n".join(declarations)
                                            if declarations else "")
-            answer = copilot(PER_VI + "\n\n===== INPUT =====\n" + material[:PROMPT_LIMIT], work, args.model)
+            prompt = PER_VI + "\n\n===== INPUT =====\n"
+            answer = copilot(prompt + clip(prompt, material), work, args.model)
             return {"path": f["path"], "notes": answer, "failed": answer is None}
 
-        prepared, n = [], 0
+        prepared, untranslated, n = [], [], 0
         with concurrent.futures.ThreadPoolExecutor(args.workers) as pool:
             # Translate in batches until there are enough that differ; the rest are left out
             while waiting and len(prepared) < args.max_vis:
                 batch, waiting = waiting[:args.workers], waiting[args.workers:]
                 for result in pool.map(prepare, enumerate(batch, n)):
-                    if result and len(prepared) < args.max_vis:
+                    if result and result[1] is None:
+                        untranslated.append(result[0]["path"])
+                    elif result and len(prepared) < args.max_vis:
                         prepared.append(result)
                     elif result:
                         waiting.insert(0, result[0])
                 n += len(batch)
             notes["left_out"] = [f["path"] for f in waiting if f["result"] != "no differences found"]
             notes["vis"] = list(pool.map(review, prepared))
+            notes["untranslated"] = untranslated
         left = len(notes["left_out"])
         print(f"Copilot reviewed {sum(not v['failed'] for v in notes['vis'])} of {len(prepared)} VIs"
-              f"{f', left out {left}' if left else ''}", flush=True)
+              f"{f', left out {left}' if left else ''}"
+              f"{f', lvkit could not translate {len(untranslated)}' if untranslated else ''}", flush=True)
         if len(prepared) > 1:
             notes["cross"] = cross_review(prepared, notes["vis"], work, args.model, intent, notes["left_out"])
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -317,8 +378,9 @@ def cross_review(prepared, reviews, work, model, intent="", left_out=()):
              "c-declarations.md": "\n\n".join(declarations),
              "NOTES.md": found or "(none)"}
     inline = "\n\n".join(f"===== {name} =====\n{text}" for name, text in parts.items())
-    if len(inline) < PROMPT_LIMIT:
-        return copilot(CROSS + "\n\n===== INPUT =====\n" + inline, work, model)
+    prompt = CROSS + "\n\n===== INPUT =====\n" + inline
+    if size(prompt) <= PROMPT_LIMIT:
+        return copilot(prompt, work, model)
     folder = work / "all"
     for name, text in parts.items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
