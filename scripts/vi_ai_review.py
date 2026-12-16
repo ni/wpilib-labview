@@ -172,13 +172,13 @@ def ctypes_sources(head):
     own declarations. Its manifest is the pull request's, so a wheel is downloaded only over https from a host
     main's natives.json already downloads from, and only when it matches its pinned sha256; others are left
     out, and so are their declarations."""
-    trusted = fetch_natives.load_manifest()
+    mains = fetch_natives.load_manifest()
     hosts = {urllib.parse.urlsplit(info["url"]).hostname
-             for wheel in trusted.get("wheels", []) for info in wheel["files"].values()}
+             for wheel in mains.get("wheels", []) for info in wheel["files"].values()}
     try:
         manifest = json.loads((Path(head) / "natives.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        manifest = trusted
+        manifest = mains
     sources = []
     for wheel in manifest.get("wheels", []) if isinstance(manifest, dict) else []:
         files = wheel.get("files") if isinstance(wheel, dict) else None
