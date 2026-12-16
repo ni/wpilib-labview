@@ -1265,13 +1265,15 @@ def untrusted(text, limit=1500):
     if len(text) > limit:
         text = text[:limit].rstrip() + " …"
     parts = []
-    for i, part in enumerate(re.split(r"(`[^`\n]+`)", text)):
+    # A code span as GitHub reads one: single backticks with none next to them and no backslash before the
+    # first (\` is a literal backtick, and `a`` opens a span that never closes); anything else is plain text
+    for i, part in enumerate(re.split(r"((?<![\\`])`[^`\n]+`(?!`))", text)):
         if i % 2:  # a code span: GitHub neither links nor mentions in one
             parts.append(part)
             continue
-        part = (part.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("`", "&#96;")
-                .replace("@", "&#64;").replace("[", "&#91;").replace("]", "&#93;").replace("://", ":&#47;&#47;")
-                .replace("www.", "www&#46;"))
+        part = (part.replace("&", "&amp;").replace("\\", "&#92;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("`", "&#96;").replace("@", "&#64;").replace("[", "&#91;").replace("]", "&#93;")
+                .replace("://", ":&#47;&#47;").replace("www.", "www&#46;"))
         parts.append(re.sub(r"(?m)^(\s*)#", r"\1&#35;", part))
     return "".join(parts)
 
@@ -1297,7 +1299,7 @@ def copilot_notes(path, report, url):
         limit = int(notes.get("max") or 0)
     except (OSError, ValueError, TypeError, AttributeError):
         return
-    if not vis:
+    if not vis and not notes.get("untranslated"):
         return
     views = {f["path"]: f["view"] for f in report["files"]}
 
@@ -1326,6 +1328,11 @@ def copilot_notes(path, report, url):
         print(f"No notes on {', '.join(name(p) for p in clean)}.\n")
     if failed:
         print(f"Copilot didn't answer for {', '.join(name(p) for p in failed)}.\n")
+    untranslated = [p for p in notes.get("untranslated") or [] if isinstance(p, str)]
+    if untranslated:
+        print(f"lvkit couldn't translate {', '.join(name(p) for p in untranslated[:20])}"
+              f"{', ...' if len(untranslated) > 20 else ''}, so Copilot didn't read "
+              f"{'them' if len(untranslated) > 1 else 'it'}.\n")
     if left_out:
         print(f"Not read ({len(left_out)}; it reads the {limit} most changed): "
               f"{', '.join(name(p) for p in left_out[:20])}{', ...' if len(left_out) > 20 else ''}\n")
