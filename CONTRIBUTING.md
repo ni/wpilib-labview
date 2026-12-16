@@ -105,7 +105,9 @@ the pull request and its "VI review" status link to it.
   **VI Review Publish** (`vi-review-publish.yml`), which runs `scripts/vi_review.py` from main. To review a
   pull request again, run VI Review Publish from the Actions tab with its number. Reviews stay for 30 days.
 - To look at a review before it's published, run lvkit yourself: `pip install lvkit`, then
-  `lvkit diff before.vi after.vi --open`.
+  `lvkit diff before.vi after.vi --open`. VI Review Publish applies the fixes in `scripts/lvkit-patches` to
+  the lvkit it installs (each says what it fixes); apply them the same way to see what it would show:
+  `patch -p2 -d <site-packages> -i scripts/lvkit-patches/<fix>.patch`.
 
 # Developer Certificate of Origin (DCO)
 

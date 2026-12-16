@@ -625,8 +625,12 @@ def lvkit_version():
 
 
 def generator():
-    """What makes a report, this script and lvkit: a commit's review is reused only from the same."""
-    return f"{hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]}-lvkit-{lvkit_version()}"
+    """What makes a report, this script and lvkit with the fixes VI Review Publish applies to it
+    (scripts/lvkit-patches): a commit's review is reused only from the same."""
+    fixes = hashlib.sha256(b"".join(p.read_bytes()
+                                    for p in sorted((ROOT / "scripts" / "lvkit-patches").glob("*.patch"))))
+    return (f"{hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]}-lvkit-{lvkit_version()}"
+            f"-fixes-{fixes.hexdigest()[:12]}")
 
 
 def pr_commits(base, head):
