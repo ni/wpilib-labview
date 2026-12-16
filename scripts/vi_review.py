@@ -1266,15 +1266,20 @@ def untrusted(text, limit=1500):
         text = text[:limit].rstrip() + " …"
     parts = []
     # A code span as GitHub reads one: single backticks with none next to them and no backslash before the
-    # first (\` is a literal backtick, and `a`` opens a span that never closes); anything else is plain text
-    for i, part in enumerate(re.split(r"((?<![\\`])`[^`\n]+`(?!`))", text)):
+    # first (\` is a literal backtick, and `a`` opens a span that never closes), and no pipe (GitHub splits a
+    # table row at its pipes before it finds code spans); anything else is plain text, its pipes escaped, so no
+    # pipe is left to make a table of
+    for i, part in enumerate(re.split(r"((?<![\\`])`[^`\n|]+`(?!`))", text)):
         if i % 2:  # a code span: GitHub neither links nor mentions in one
             parts.append(part)
             continue
-        part = (part.replace("&", "&amp;").replace("\\", "&#92;").replace("<", "&lt;").replace(">", "&gt;")
-                .replace("`", "&#96;").replace("@", "&#64;").replace("[", "&#91;").replace("]", "&#93;")
+        # GitHub finds mentions, issue references and e-mail addresses in the text after decoding entities, so
+        # @ and # also get an (invisible) word joiner after them, as do GH- references
+        part = (part.replace("&", "&amp;").replace("#", "&#35;&#8288;").replace("\\", "&#92;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace("`", "&#96;").replace("@", "&#64;&#8288;")
+                .replace("[", "&#91;").replace("]", "&#93;").replace("|", "&#124;")
                 .replace("://", ":&#47;&#47;").replace("www.", "www&#46;"))
-        parts.append(re.sub(r"(?m)^(\s*)#", r"\1&#35;", part))
+        parts.append(re.sub(r"(?i)\bGH-", r"\g<0>&#8288;", part))
     return "".join(parts)
 
 
