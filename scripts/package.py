@@ -3,8 +3,9 @@
 
 Each archive holds lvaddons/ (the add-ons as tracked in git, with the platform's native libraries
 from natives.json and the shim libraries from scripts/build-shims.sh in their resource folders),
-LICENSE, THIRD-PARTY-NOTICES.md, and VERSION. Its name doesn't include the version, so the same
-name is in every release, as the WPILib installer expects of the tools it bundles:
+LICENSE, THIRD-PARTY-NOTICES.md, and VERSION, which each add-on's version folder also gets. Its
+name doesn't include the version, so the same name is in every release, as the WPILib installer
+expects of the tools it bundles:
 
     windowsx86-64    wpilib-labview-win-x64.zip
     windowsarm64     wpilib-labview-win-arm64.zip
@@ -206,6 +207,10 @@ def main():
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
         shutil.copy2(ROOT / name, stage / name)
     (stage / "VERSION").write_text(args.version + "\n", encoding="utf-8")
+    # Each add-on carries the version too, so a deploy's add-on snapshot says which release it came
+    # from and the deploy tool can tell a robot's add-ons from newer or older ones
+    for info in (stage / "lvaddons").glob("*/*/lvaddoninfo.json"):
+        (info.parent / "VERSION").write_text(args.version + "\n", encoding="utf-8")
 
     files = []
     for path in sorted(p for p in stage.rglob("*") if p.is_file()):
