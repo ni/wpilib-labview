@@ -180,7 +180,19 @@ systemcore-deploy deploy --addon "C:\Program Files\NI\LVAddons\wpilib" --addon "
 ```
 
 The robot gets the Systemcore build of each add-on's libraries, not your computer's. Unchanged
-add-ons aren't sent again, so naming them on every deploy costs little.
+add-ons aren't sent again, so naming them on every deploy costs little. When the deploy changes the
+robot's add-ons, it lists them first, with the robot's version and yours, and says when yours is
+older than the robot's.
+
+Your copy of a project opens with your computer's add-ons, not the ones the robot's program was
+deployed with, so `systemcore-deploy fetch` and `clone` compare the two (release add-ons carry
+their wpilib-labview version in `<add-on>/1/VERSION`): for each add-on, whether yours is the same,
+older, newer, other files, or missing. When yours are older or missing, they recommend updating
+them first: VIs that use what's newer in the robot's add-ons can show as broken, or work
+differently, with older ones. The comparison downloads the robot's add-ons once (later fetches get
+only what changed) and looks for yours in the add-ons folder the script is in, or in the folders
+named with `--addons-dir`. A robot that uses its image's add-ons (no deploy sent any) isn't
+compared.
 
 `systemcore-deploy deploy` is also a one-step deploy: it commits all uncommitted changes first (with
 `--message <text>`, or "Deploy to *robot*" as the message), then deploys. When the robot runs

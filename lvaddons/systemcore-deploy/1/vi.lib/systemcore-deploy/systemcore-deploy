@@ -41,6 +41,8 @@
 #                         $SYSTEMCORE_DEPLOY_KEY, the team key next to this script, then ssh's own
 #   --message TEXT        message for the commit of uncommitted changes (deploy)
 #   --addon DIR           an add-on directory the project uses (deploy; repeat for each)
+#   --addons-dir DIR      a LabVIEW add-ons folder (LVAddons) to compare the robot's add-ons with
+#                         (fetch, clone; repeat for each); default: the one this add-on is in
 #   --resolve WHICH       when the robot runs a deploy this project doesn't contain (deploy, fetch):
 #                           robot  replace this project with the robot's deploy (a backup ref is kept)
 #                           mine   deploy this project in place of the robot's (deploy only)
@@ -98,12 +100,13 @@ MESSAGE=
 RESOLVE=
 TRUST_HOSTKEY=
 ADDONS=
+ADDON_DIRS=
 ARG=
 SWITCHING=
 ROBOT_PROJECT_ARG=
 while [ $# -gt 0 ]; do
     case $1 in
-        --project | --target | --key | --message | --addon | --resolve | --robot-project)
+        --project | --target | --key | --message | --addon | --addons-dir | --resolve | --robot-project)
             [ $# -ge 2 ] || fail USAGE "$1 needs a value"
             case $1 in
                 --project) PROJECT=$(normpath "$2") ;;
@@ -112,6 +115,8 @@ while [ $# -gt 0 ]; do
                 --message) MESSAGE=$2 ;;
                 --robot-project) ROBOT_PROJECT_ARG=$2 ;;
                 --addon) ADDONS="$ADDONS$(normpath "$2")
+" ;;
+                --addons-dir) ADDON_DIRS="$ADDON_DIRS$(normpath "$2")
 " ;;
                 --resolve)
                     case $2 in
@@ -490,14 +495,36 @@ robot_layout() {
     done < "$TMP/robot.lists"
 }
 
+# addon_tree DIR [scratch]: the tree add-on directory DIR is in a deploy's add-on snapshot (with the
+# Systemcore libraries in place of the desktop ones; see robot_layout), into $TMP/one.tree. Its objects
+# go to the project's repository, or with scratch to a temporary object directory that reads the
+# repository's, as comparing needn't keep them. Returns 1 when DIR can't be added, 2 when the
+# libraries can't be swapped.
+addon_tree() {
+    git_dir=$(git rev-parse --absolute-git-dir)
+    rm -f "$TMP/one.idx" "$TMP/one.tree"
+    if [ "${2:-}" = scratch ]; then
+        mkdir -p "$TMP/objects"
+        GIT_OBJECT_DIRECTORY=$TMP/objects GIT_ALTERNATE_OBJECT_DIRECTORIES=$git_dir/objects
+        export GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    fi
+    status=0
+    (cd "$1" && GIT_DIR=$git_dir GIT_WORK_TREE=. GIT_INDEX_FILE=$TMP/one.idx \
+        git -c core.autocrlf=false -c core.safecrlf=false add -A -f . 2> "$TMP/add.err") || status=1
+    [ $status != 0 ] || robot_layout "$1" || status=2
+    [ $status != 0 ] || GIT_INDEX_FILE=$TMP/one.idx git write-tree > "$TMP/one.tree" || status=1
+    unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    return $status
+}
+
 # Commit the add-on directories as one snapshot, each under its own name. The commit's author, date
 # and message are fixed, so the same add-ons always give the same commit and an unchanged snapshot
-# matches the robot's without downloading it.
+# matches the robot's without downloading it. $TMP/addons.trees gets "name<TAB>tree<TAB>dir" for each.
 snapshot_addons() {
-    git_dir=$(git rev-parse --absolute-git-dir)
     GIT_INDEX_FILE=$TMP/addons.idx git read-tree --empty || fail GIT "can't build the add-on snapshot"
     printf '%s' "$ADDONS" > "$TMP/addons.list"
     : > "$TMP/addons.names"
+    : > "$TMP/addons.trees"
     while IFS= read -r dir; do
         [ -n "$dir" ] || continue
         [ -d "$dir" ] || fail NO_ADDON "add-on directory not found: $dir"
@@ -506,14 +533,14 @@ snapshot_addons() {
             fail ADDON_NAME "two add-on directories are named $name"
         fi
         printf '%s\n' "$name" >> "$TMP/addons.names"
-        rm -f "$TMP/one.idx"
-        (cd "$dir" && GIT_DIR=$git_dir GIT_WORK_TREE=. GIT_INDEX_FILE=$TMP/one.idx \
-            git -c core.autocrlf=false -c core.safecrlf=false add -A -f . 2> "$TMP/add.err") ||
-            { sed 's/^/  /' "$TMP/add.err"; fail GIT "can't add add-on $dir"; }
-        robot_layout "$dir" || fail GIT "can't put the Systemcore libraries in add-on $dir"
-        tree=$(GIT_INDEX_FILE=$TMP/one.idx git write-tree) || fail GIT "can't add add-on $dir"
+        addon_tree "$dir" || case $? in
+            2) fail GIT "can't put the Systemcore libraries in add-on $dir" ;;
+            *) sed 's/^/  /' "$TMP/add.err"; fail GIT "can't add add-on $dir" ;;
+        esac
+        tree=$(cat "$TMP/one.tree")
         GIT_INDEX_FILE=$TMP/addons.idx git read-tree --prefix="$name/" "$tree" ||
             fail GIT "can't add add-on $dir"
+        printf '%s\t%s\t%s\n' "$name" "$tree" "$dir" >> "$TMP/addons.trees"
         say "Add-on: $name ($dir)"
         for version in $robot_libs; do
             say "  version $version: the Systemcore libraries from $version/systemcore"
@@ -525,6 +552,196 @@ snapshot_addons() {
         GIT_AUTHOR_DATE="@1000000000 +0000" GIT_COMMITTER_DATE="@1000000000 +0000" \
         git commit-tree "$tree" -m "Add-on snapshot" > "$TMP/addons.sha" ||
         fail GIT "can't build the add-on snapshot"
+}
+
+# --- the robot's add-ons and this computer's ---------------------------------------------------
+#
+# A wpilib-labview release's add-ons carry its version (<add-on>/<version>/VERSION), so a deploy's
+# add-on snapshot says which release they came from. Fetch and clone compare the robot program's
+# add-ons with this computer's, since the project opens here with this computer's: older ones can
+# break its VIs or change what they do, so updating them is recommended. Deploy says how it changes
+# the robot's.
+
+# version_cmp A B: 1 when wpilib-labview version A is newer than B, -1 when older, 0 when they're the
+# same, ? when either isn't one: <major>.<minor>.<patch>[-(alpha|beta|rc)-<n>][.<release>], or a
+# development build's <that>-<commits>-g<hash>, which is newer than what it's built on
+version_cmp() {
+    awk -v a="$1" -v b="$2" '
+        function key(v,   d, q, p, n, stage, pre, dev) {
+            if (v !~ /^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)-[0-9]+)?(\.[0-9]+)?(-[0-9]+-g[0-9a-f]+)?$/) return ""
+            dev = 0
+            if (match(v, /-[0-9]+-g[0-9a-f]+$/)) {
+                d = substr(v, RSTART + 1); sub(/-g.*/, "", d); dev = d + 0
+                v = substr(v, 1, RSTART - 1)
+            }
+            stage = 4; pre = 0
+            if (match(v, /-(alpha|beta|rc)-[0-9]+/)) {
+                split(substr(v, RSTART + 1, RLENGTH - 1), q, "-")
+                stage = (q[1] == "alpha") ? 1 : (q[1] == "beta") ? 2 : 3
+                pre = q[2] + 0
+                v = substr(v, 1, RSTART - 1) substr(v, RSTART + RLENGTH)
+            }
+            n = split(v, p, ".")
+            return sprintf("%09d.%09d.%09d.%d.%09d.%09d.%09d", p[1], p[2], p[3], stage, pre, (n > 3) ? p[4] : 0, dev)
+        }
+        BEGIN {
+            ka = key(a); kb = key(b)
+            if (ka == "" || kb == "") print "?"
+            else print (ka > kb) ? 1 : (ka < kb) ? -1 : 0
+        }'
+}
+
+# addon_roots: this computer's LabVIEW add-ons folders, one per line: --addons-dir, else the one this
+# add-on is in (<folder>/systemcore-deploy/<version>/vi.lib/systemcore-deploy), where the add-ons
+# installed with it are
+addon_roots() {
+    if [ -n "$ADDON_DIRS" ]; then
+        printf '%s' "$ADDON_DIRS"
+        return 0
+    fi
+    up=$(cd "$SCRIPT_DIR/../../.." 2> /dev/null && pwd) || return 0
+    [ "$(basename "$up")" != systemcore-deploy ] || dirname "$up"
+}
+
+# local_addon_dir NAME: this computer's add-on NAME, if it has one
+local_addon_dir() {
+    addon_roots | while IFS= read -r r; do
+        if [ -n "$r" ] && [ -d "$r/$1" ]; then
+            printf '%s\n' "$r/$1"
+            break
+        fi
+    done
+}
+
+# local_addon_version DIR, robot_addon_version COMMIT NAME: the add-on's wpilib-labview version, if it
+# has one
+local_addon_version() {
+    for f in "$1"/*/VERSION; do
+        if [ -f "$f" ]; then
+            tr -d '\r' < "$f" | head -n 1
+            return 0
+        fi
+    done
+}
+robot_addon_version() {
+    git ls-tree --name-only "$1:$2" 2> /dev/null | while IFS= read -r v; do
+        if git cat-file -e "$1:$2/$v/VERSION" 2> /dev/null; then
+            git cat-file -p "$1:$2/$v/VERSION" | tr -d '\r' | head -n 1
+            break
+        fi
+    done
+}
+
+# check_robot_addons REF: compare the add-ons of the robot's add-on snapshot REF with this computer's:
+# an "ADDON <name> <state> <robot's version> <this computer's>" line each (- when unknown), states
+# same, newer-on-robot, older-on-robot, differs (other files, and versions that don't tell which is
+# newer) and missing-here, and what that means. When this computer's are older or missing, updating
+# them is recommended ("ADDONS_UPDATE <the newest robot version, or ->").
+check_robot_addons() {
+    sha=$(robot_sha "$1")
+    if [ -z "$sha" ]; then
+        say ""
+        say "Add-ons: the robot's program has none deployed (it uses the robot image's), so they aren't compared with this computer's."
+        return 0
+    fi
+    say ""
+    say "Getting the add-ons the robot's program was deployed with, to compare them with this computer's..."
+    fetch_robot "+$1:$TRACK/addons"
+    : > "$TMP/addon.lines"
+    git ls-tree --name-only "$TRACK/addons" > "$TMP/addon.names"
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        rver=$(robot_addon_version "$TRACK/addons" "$name")
+        dir=$(local_addon_dir "$name")
+        lver=
+        if [ -z "$dir" ]; then
+            state=missing-here
+        else
+            lver=$(local_addon_version "$dir")
+            if addon_tree "$dir" scratch && [ "$(cat "$TMP/one.tree")" = "$(git rev-parse "$TRACK/addons:$name")" ]; then
+                state=same
+            else
+                case $(version_cmp "$rver" "$lver") in
+                    1) state=newer-on-robot ;;
+                    -1) state=older-on-robot ;;
+                    *) state=differs ;;
+                esac
+            fi
+        fi
+        tool "ADDON $name $state ${rver:--} ${lver:--}"
+        printf '%s|%s|%s|%s\n' "$name" "$state" "${rver:--}" "${lver:--}" >> "$TMP/addon.lines"
+    done < "$TMP/addon.names"
+    rm -rf "$TMP/objects"
+    say "Add-ons the robot's program was deployed with, compared with this computer's:"
+    update= older= other=
+    while IFS='|' read -r name state rver lver; do
+        rv=$rver lv=$lver
+        [ "$rv" != - ] || rv=
+        [ "$lv" != - ] || lv=
+        case $state in
+            same) say "  $name: the same as here${rv:+ ($rv)}" ;;
+            newer-on-robot) say "  $name: $rv on the robot; this computer's is older ($lv)" ;;
+            older-on-robot) say "  $name: $rv on the robot; this computer's is newer ($lv)"; older=1 ;;
+            differs) say "  $name: other files than this computer's (${rv:-no version} on the robot, ${lv:-no version} here)"; other=1 ;;
+            missing-here) say "  $name: on the robot${rv:+ ($rv)}; this computer doesn't have it" ;;
+        esac
+        case $state in
+            newer-on-robot | missing-here)
+                [ -n "$update" ] || update=-
+                if [ "$rver" != - ] && { [ "$update" = - ] || [ "$(version_cmp "$rver" "$update")" = 1 ]; }; then
+                    update=$rver
+                fi
+                ;;
+        esac
+    done < "$TMP/addon.lines"
+    if [ -n "$update" ]; then
+        tool "ADDONS_UPDATE $update"
+        upto=
+        [ "$update" = - ] || upto=" to wpilib-labview $update or later"
+        say "Update this computer's add-ons$upto (with the WPILib installer, or from https://github.com/ni/wpilib-labview/releases) before working on this project: with older or missing add-ons its VIs can show as broken, or work differently than on the robot. Deploying from here would also replace the robot's add-ons with this computer's."
+    elif [ -n "$older" ]; then
+        say "This computer's add-ons are newer than the ones the robot's program was deployed with; deploying from here updates the robot's."
+    elif [ -n "$other" ]; then
+        say "Some add-ons differ from this computer's and their versions don't tell which is newer (a development build, or changed files); deploying from here replaces the robot's with this computer's."
+    fi
+}
+
+# report_addon_changes: before a deploy that changes the robot's add-ons, say which and how: an
+# "ADDON_CHANGE <name> <state> <robot's version> <this computer's>" line each (- when unknown or the
+# robot has none), states added, newer-here, older-here and differs
+report_addon_changes() {
+    old=$(robot_sha $ADDONS_REF)
+    [ -n "$addons" ] && [ "$addons" != "$old" ] || return 0
+    [ -z "$old" ] || fetch_robot "+$ADDONS_REF:$TRACK/addons"
+    say "Add-ons this deploy changes on the robot:"
+    older=
+    tab=$(printf '\t')
+    while IFS="$tab" read -r name tree dir; do
+        rtree=
+        [ -z "$old" ] || rtree=$(git rev-parse -q --verify "$TRACK/addons:$name" 2> /dev/null)
+        [ "$rtree" != "$tree" ] || continue
+        lver=$(local_addon_version "$dir")
+        rver=
+        if [ -z "$rtree" ]; then
+            state=added
+        else
+            rver=$(robot_addon_version "$TRACK/addons" "$name")
+            case $(version_cmp "$lver" "$rver") in
+                1) state=newer-here ;;
+                -1) state=older-here; older=1 ;;
+                *) state=differs ;;
+            esac
+        fi
+        tool "ADDON_CHANGE $name $state ${rver:--} ${lver:--}"
+        case $state in
+            added) say "  $name: ${lver:-a version without a number} (the robot's program had none deployed)" ;;
+            newer-here) say "  $name: $rver -> $lver (newer)" ;;
+            older-here) say "  $name: $rver -> $lver (OLDER than the robot's)" ;;
+            differs) say "  $name: ${rver:-?} -> ${lver:-?} (other files)" ;;
+        esac
+    done < "$TMP/addons.trees"
+    [ -z "$older" ] ||
+        say "This computer's add-ons are older than the ones the robot's program was deployed with. If the program needs what's newer in them, update this computer's add-ons and deploy again; Deploy History can redeploy the earlier deploy with its add-ons."
 }
 
 # --- choosing between this project and the robot's deploy ------------------------------------
@@ -713,6 +930,7 @@ cmd_deploy() {
             esac
         fi
     fi
+    report_addon_changes
     push_deploy "$head" "$addons"
 }
 
@@ -984,6 +1202,7 @@ cmd_fetch() {
     head=$(git rev-parse -q --verify HEAD^{commit}) || fail NO_COMMITS "the repository has no commits yet"
     tool "FETCHED $robot"
     say "The robot runs $(git log -1 --format='%h %s' "$robot")"
+    check_robot_addons $ADDONS_REF
     if git merge-base --is-ancestor "$robot" "$head"; then
         say "The project already has everything the robot runs"
         tool "RESULT CURRENT"
@@ -1094,6 +1313,8 @@ cmd_clone() {
     robot=$(robot_sha $DEPLOY_REF)
     [ -n "$robot" ] || fail NOTHING_DEPLOYED "$HOST has nothing deployed yet"
     load_projects
+    # The add-ons of the deploy copied: what the robot runs, or another project's latest deploy's
+    addons_ref=$ADDONS_REF
     if [ -s "$TMP/projects" ]; then
         # Robots that keep several projects: one project (--robot-project, else the one the robot
         # runs), with its latest deploy and the project commits of its earlier deploys
@@ -1115,6 +1336,10 @@ cmd_clone() {
         if [ "$want" != "$(running_project)" ]; then
             say "$HOST runs another project now; this is $(project_name "$want")'s latest deploy."
             marks="its latest deploy"
+            addons_ref=
+            while IFS= read -r id; do
+                [ -z "$(robot_sha "$HISTORY_REFS/$id/addons")" ] || addons_ref=$HISTORY_REFS/$id/addons
+            done < "$TMP/ids"
         fi
     else
         # Also the project commits of the robot's earlier deploys (not their add-ons), so the copy has
@@ -1138,6 +1363,7 @@ cmd_clone() {
         done
     n=$(git rev-list --count "$TRACK/deploy" $(git for-each-ref --format='%(refname)' "$TRACK/history"))
     [ "$n" -le 15 ] || say "  ... and $((n - 15)) older (git log --all)"
+    check_robot_addons "$addons_ref"
     ls -- *.lvproj > /dev/null 2>&1 ||
         say "This version has no LabVIEW project (.lvproj), so there's nothing to open; check out a version that has one."
     report_open

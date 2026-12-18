@@ -30,7 +30,8 @@ archive per platform, with the same names in every release:
 | Systemcore | `wpilib-labview-systemcore.zip`, which robots get with [systemcore-labview](https://github.com/ni/systemcore-labview) |
 
 Each archive holds `lvaddons/` (one folder per add-on), the license and third-party notices, and
-`VERSION`. To install one, extract it and either:
+`VERSION`; each add-on's version folder (`lvaddons/<add-on>/1/`) has the same `VERSION`, which the
+deploy tool uses to compare a robot's add-ons with this computer's. To install one, extract it and either:
 
 - copy the folders in its `lvaddons/` into LabVIEW's add-ons folder (`C:\Program Files\NI\LVAddons`
   on Windows, `/Library/Application Support/National Instruments/LVAddons/` on macOS,
