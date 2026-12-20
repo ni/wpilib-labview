@@ -49,7 +49,7 @@ def main():
                 errors.append(f"{info.relative_to(ROOT)}: missing {key}")
 
     manifest = json.loads((ROOT / "natives.json").read_text(encoding="utf-8"))
-    if not re.fullmatch(r"\d{4}\.\d+\.\d+(-[0-9A-Za-z.-]+)?", manifest.get("wpilibVersion", "")):
+    if not re.fullmatch(r"\d{4}\.\d+(\.\d+)?(-[0-9A-Za-z.-]+)?", manifest.get("wpilibVersion", "")):
         errors.append(f"natives.json: wpilibVersion {manifest.get('wpilibVersion')!r} isn't a WPILib version")
     for platform in manifest["platforms"]:
         if platform not in ASSETS:
