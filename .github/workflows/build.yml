@@ -13,6 +13,12 @@ on:
           earlier release built against the same WPILib, and publish the archives
         type: boolean
         default: false
+      notes:
+        description: >-
+          Release notes for the release's description, after its first paragraph, such as add-ons
+          this release doesn't support yet (Markdown)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -223,6 +229,8 @@ jobs:
             platform into a LabVIEW add-ons location; see the
             [README](https://github.com/${{ github.repository }}#installing).
             `wpilib-labview-systemcore.zip` is for robots, which get it with systemcore-labview.
+
+            ${{ inputs.notes }}
 
             `SHA256SUMS` lists every archive's hash. Each `.sigstore.json` file is the signed build
             provenance of the file next to it:

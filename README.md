@@ -15,8 +15,8 @@ The [WPILib installer](https://github.com/wpilibsuite/WPILibInstaller-Avalonia) 
 install these add-ons along with the rest of WPILib, the way it installs AdvantageScope; until it
 does, install them by hand from a release.
 
-Releases track WPILib: `v2027.0.0-alpha-8` has the add-ons for WPILib 2027.0.0-alpha-8, built
-against its libraries, and `v2027.0.0-alpha-8.1`, `.2`, ... are later releases built against the
+Releases track WPILib: `v2027.1-1.0-beta` has the add-ons for WPILib 2027.1-1.0-beta, built
+against its libraries, and `v2027.1-1.0-beta.1`, `.2`, ... are later releases built against the
 same WPILib. Alpha and beta releases are marked as prereleases. Each release has one
 archive per platform, with the same names in every release:
 
@@ -95,9 +95,10 @@ Tests.vi` (see [CONTRIBUTING](CONTRIBUTING.md#testing)) against the new release'
 To release, run the **Build** workflow on `main` with **Release** checked (Actions » Build » Run
 workflow). It tags the commit `v<wpilibVersion>`, or `v<wpilibVersion>.<n>` if that WPILib version
 has been released before, builds it and publishes the release ([`scripts/version.py`](scripts/version.py)
-picks the tag; CI refuses any other). Merging to `main` doesn't release anything. Builds between
+picks the tag; CI refuses any other). Its **Notes** input adds Markdown to the release's
+description, such as add-ons that release doesn't support. Merging to `main` doesn't release anything. Builds between
 releases are versioned `<release>-<commits>-g<hash>`, like WPILib's, for example
-`2027.0.0-alpha-8-1-g4de9574`.
+`2027.1-1.0-beta-1-g4de9574`.
 
 Releases are immutable: once published, a release's files and tag can't change, and its tag can't
 be used again, even after the release is deleted. So the workflow uploads every file to a draft
