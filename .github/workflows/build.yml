@@ -13,9 +13,26 @@ on:
           earlier release built against the same WPILib, and publish the archives
         type: boolean
         default: false
+      notes:
+        description: >-
+          Release notes for the release's description, after its first paragraph, such as add-ons
+          this release doesn't support yet (Markdown)
+        type: string
+        default: ''
 
 permissions:
   contents: read
+
+# Releases run one at a time, from choosing the tag to publishing it: two at once could choose the same tag,
+# and replacing a draft's files deletes the ones another run uploaded, so one could publish an incomplete
+# release, which can't be fixed. A waiting release starts after the running one, so it chooses the next tag (or
+# fails, if its commit is released); GitHub keeps one waiting, so a third cancels it before it does anything.
+# Other runs aren't limited.
+concurrency:
+  group: >-
+    ${{ ((github.event_name == 'workflow_dispatch' && inputs.release) || startsWith(github.ref, 'refs/tags/v'))
+    && 'release' || format('build-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
   # The version to build, and for a release its tag (scripts/version.py), worked out first so a
@@ -54,6 +71,23 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "release=$([ -n "$tag" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "Version $version${tag:+, released as $tag}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # CTRELib's calls into CTRE's C API against the pinned Phoenix 6 (scripts/check_ctre_wrappers.py):
+  # a call that doesn't match hangs or crashes LabVIEW, so the archives aren't built without it
+  ctre-calls:
+    name: CTRELib C API calls
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install lvkit
+        run: python -m pip install "lvkit==0.9.1"    # as vi-review-publish.yml
+      - name: Check
+        run: python scripts/check_ctre_wrappers.py
+      - name: Check the tests' getter list
+        run: python scripts/ctre_test_getters.py --check
 
   # The shim libraries (src/), built like WPILib builds its own native code: Linux in WPILib's
   # containers (docker/wpilib-*), Windows and macOS on their runners
@@ -114,7 +148,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [ version, shims-linux, shims-windows, shims-macos ]
+    needs: [ version, ctre-calls, shims-linux, shims-windows, shims-macos ]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -175,15 +209,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          name: wpilib-labview-${{ needs.version.outputs.version }}
           path: dist
-          merge-multiple: true
 
-      # Creates the tag on this commit when the release came from the Release input
+      # Creates the tag on this commit when the release came from the Release input. The repository
+      # has immutable releases: a published release can't get assets, and this action publishes a
+      # prerelease before uploading. So it makes a draft with every file, and the next step publishes
+      # it (a failed upload leaves a draft, which can be deleted, rather than a release without files)
       - uses: softprops/action-gh-release@v3
+        id: draft
         with:
           tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           files: dist/*
+          draft: true
           prerelease: ${{ contains(needs.version.outputs.tag, '-') }}   # alpha and beta releases
           body: |
             The LabVIEW add-ons for WPILib ${{ needs.version.outputs.tag }}. Extract the archive for your
@@ -191,6 +230,23 @@ jobs:
             [README](https://github.com/${{ github.repository }}#installing).
             `wpilib-labview-systemcore.zip` is for robots, which get it with systemcore-labview.
 
+            ${{ inputs.notes }}
+
             `SHA256SUMS` lists every archive's hash. Each `.sigstore.json` file is the signed build
             provenance of the file next to it:
             `gh attestation verify <file> --repo ${{ github.repository }} --bundle <file>.sigstore.json`
+
+      # Publishing creates the tag and locks the release with its files
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ steps.draft.outputs.id }}
+        run: |
+          want=$(find dist -maxdepth 1 -type f | wc -l)
+          have=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID" --jq '.assets | length')
+          if [ "$have" != "$want" ]; then
+            echo "::error::The draft release has $have of the $want files; not publishing it"
+            exit 1
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false \
+            --jq '"Published \(.tag_name): \(.html_url)"'

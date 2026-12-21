@@ -6,6 +6,7 @@ LabVIEW APIs for WPILib and FRC vendor libraries on Systemcore, as LabVIEW add-o
 |---|---|
 | [`lvaddons/wpilib`](lvaddons/wpilib) | The LabVIEW WPILib: Systemcore (`MRC`) wrappers, NetworkTables, the WPI robot framework, palettes, and the FRC project templates |
 | [`lvaddons/REVlib`](lvaddons/REVlib) | LabVIEW wrappers for REV Robotics' REVLib (SPARK motor controllers) |
+| [`lvaddons/CTRELib`](lvaddons/CTRELib) | LabVIEW wrappers for CTR Electronics' Phoenix 6 (Talon FX and FXS, CANcoder, CANdi, CANdle, CANrange, Pigeon 2): getters, setters, configurators and control requests, and property nodes for the devices |
 | [`lvaddons/systemcore-deploy`](lvaddons/systemcore-deploy) | The development-machine side of deploying a LabVIEW project to a Systemcore robot with `git push`, from LabVIEW's Tools menu or [from the command line](docs/deploy-from-the-command-line.md). The robot side is in [ni/systemcore-labview](https://github.com/ni/systemcore-labview). |
 
 ## Installing
@@ -14,8 +15,8 @@ The [WPILib installer](https://github.com/wpilibsuite/WPILibInstaller-Avalonia) 
 install these add-ons along with the rest of WPILib, the way it installs AdvantageScope; until it
 does, install them by hand from a release.
 
-Releases track WPILib: `v2027.0.0-alpha-8` has the add-ons for WPILib 2027.0.0-alpha-8, built
-against its libraries, and `v2027.0.0-alpha-8.1`, `.2`, ... are later releases built against the
+Releases track WPILib: `v2027.1-1.0-beta` has the add-ons for WPILib 2027.1-1.0-beta, built
+against its libraries, and `v2027.1-1.0-beta.1`, `.2`, ... are later releases built against the
 same WPILib. Alpha and beta releases are marked as prereleases. Each release has one
 archive per platform, with the same names in every release:
 
@@ -29,7 +30,8 @@ archive per platform, with the same names in every release:
 | Systemcore | `wpilib-labview-systemcore.zip`, which robots get with [systemcore-labview](https://github.com/ni/systemcore-labview) |
 
 Each archive holds `lvaddons/` (one folder per add-on), the license and third-party notices, and
-`VERSION`. To install one, extract it and either:
+`VERSION`; each add-on's version folder (`lvaddons/<add-on>/1/`) has the same `VERSION`, which the
+deploy tool uses to compare a robot's add-ons with this computer's. To install one, extract it and either:
 
 - copy the folders in its `lvaddons/` into LabVIEW's add-ons folder (`C:\Program Files\NI\LVAddons`
   on Windows, `/Library/Application Support/National Instruments/LVAddons/` on macOS,
@@ -51,12 +53,19 @@ gh attestation verify wpilib-labview-win-x64.zip --repo ni/wpilib-labview \
 
 The add-ons call two kinds of native libraries, neither of which is committed here:
 
-- **WPILib and REV libraries** (`wpiHal`, `ntcoreffi`, `MrcLib`, `REVLibDriver`, and others).
-  [`natives.json`](natives.json) pins each one by Maven coordinates, version, and sha256, and
+- **WPILib, REV and CTRE libraries** (`wpiHal`, `ntcoreffi`, `MrcLib`, `REVLibDriver`,
+  `CTRE_PhoenixTools`, and others). [`natives.json`](natives.json) pins each one by Maven
+  coordinates (or, for CTRE, Python wheel URL), version, and sha256, and
   [`scripts/fetch_natives.py`](scripts/fetch_natives.py) downloads the right ones into each
   add-on's `resource` folder.
-- **The shim libraries** `FRC_NetworkTablesLV` (wpilib) and `FRC_REVLibLV` (REVlib), which adapt
-  those libraries to LabVIEW. Their source is in [`src/`](src); see [Building](#building).
+- **The shim libraries** `FRC_NetworkTablesLV` (wpilib), `FRC_REVLibLV` (REVlib) and
+  `FRC_CTRELibLV` (CTRELib), which adapt those libraries to LabVIEW. Their source is in
+  [`src/`](src); see [Building](#building). `FRC_CTRELibLV` backs CTRELib's property nodes (the
+  `CTREPhoenix` class: open a refnum with `CTREPhoenix Open.vi`): it loads `CTRE_PhoenixTools` from
+  the add-on and reads and writes Phoenix 6 configs and status signals, using the SPARK property IDs
+  REVlib's property nodes have. It also passes on the CTRE calls whose structs hold the CAN bus name
+  as a pointer, which a LabVIEW cluster can't: `c_ctre_phoenix6_get_signal` (for every getter VI)
+  and `c_ctre_phoenix6_SetUpdateFrequencyForAll`.
 
 Every download, including the headers and libraries the shims build against, is fetched over
 HTTPS with certificate verification and checked against its pinned sha256 before it's used; a
@@ -71,14 +80,30 @@ scripts/build-shims.sh windowsx86-64      # from Git Bash, with Visual Studio 20
 
 To move to a new WPILib release, change `wpilibVersion` in `natives.json` (WPILib's own libraries
 use `"version": "wpilib"`); for REV or MrcLib, change their versions. Then run
-`python scripts/fetch_natives.py --update-hashes` to record the new hashes.
+`python scripts/fetch_natives.py --update-hashes` to record the new hashes. CTRE's Phoenix 6 comes
+from its Python wheels (`"wheels"` in `natives.json`): pick the release that WPILib's
+[compatibility table](https://github.com/wpilibsuite/SystemcoreTesting/blob/main/CTR-Phoenix.md)
+lists for the WPILib release, and change the wheel URLs: Systemcore's from WPILib's 2027 Python
+index, the desktop ones from [PyPI](https://pypi.org/project/phoenix6/#files). Then run
+`python scripts/ctre_spns.py`, which updates the Phoenix 6 signal numbers `FRC_CTRELibLV` uses
+(`--check` reports whether they're current), and `python scripts/check_ctre_wrappers.py` (needs
+`pip install lvkit`), which checks every CTRELib call into CTRE's C API against the new release's
+declarations. `python scripts/ctre_test_getters.py` updates which devices each CTRELib getter belongs
+to for the tests (run it too after adding or removing a getter); then run `tests/CTRELib/Run CTRELib
+Tests.vi` (see [CONTRIBUTING](CONTRIBUTING.md#testing)) against the new release's simulation build.
 
 To release, run the **Build** workflow on `main` with **Release** checked (Actions » Build » Run
 workflow). It tags the commit `v<wpilibVersion>`, or `v<wpilibVersion>.<n>` if that WPILib version
 has been released before, builds it and publishes the release ([`scripts/version.py`](scripts/version.py)
-picks the tag; CI refuses any other). Merging to `main` doesn't release anything. Builds between
+picks the tag; CI refuses any other). Its **Notes** input adds Markdown to the release's
+description, such as add-ons that release doesn't support. Merging to `main` doesn't release anything. Builds between
 releases are versioned `<release>-<commits>-g<hash>`, like WPILib's, for example
-`2027.0.0-alpha-8-1-g4de9574`.
+`2027.1-1.0-beta-1-g4de9574`.
+
+Releases are immutable: once published, a release's files and tag can't change, and its tag can't
+be used again, even after the release is deleted. So the workflow uploads every file to a draft
+and only then publishes it. If a release goes wrong anyway, release a new commit, which gets the
+next number; keep the old tag so `version.py` doesn't pick it again.
 
 Notes:
 
@@ -86,7 +111,7 @@ Notes:
   and `wpimath` load (`ntcore`, `wpinet`, `datalog`, `telemetry`, `tunables`), so
   `wpilib-labview-systemcore.zip` doesn't include them; the desktop archives do. (`MrcLib`'s Systemcore
   build on Maven is only a stub to link the shims against.)
-- The desktop archives also carry the robot's libraries: the wpilib and REVlib add-ons have a
+- The desktop archives also carry the robot's libraries: the wpilib, REVlib and CTRELib add-ons have a
   `1/systemcore/` folder with the libraries and notices `wpilib-labview-systemcore.zip` has in their
   place, and `1/systemcore/desktop-files`, which lists the desktop files they replace. When the
   deploy tool sends an add-on to a robot, it sends those instead of the desktop libraries, so the
@@ -95,6 +120,11 @@ Notes:
   the HAL (`HAL_Init.vi`) before it calls REVlib VIs.
 - REV doesn't publish Windows arm64 libraries, so `wpilib-labview-win-arm64.zip` has no REV libraries,
   and its `FRC_REVLibLV` returns "not implemented" for every call.
+- The CTRELib VIs call `CTRE_PhoenixTools`, Phoenix 6's C API. Only the robot talks to CAN devices,
+  so only it gets CTRE's hardware build. The desktop archives have the simulation build
+  (`CTRE_PhoenixTools_Sim`) under that name, with the device simulation libraries it loads, as
+  CTRE's Python package uses on a desktop. There's no Windows arm64 build, so
+  `wpilib-labview-win-arm64.zip` has no CTRE library.
 
 ## Not done yet
 

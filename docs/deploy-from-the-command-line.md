@@ -28,8 +28,9 @@ them.
 ## The `systemcore-deploy` script
 
 The add-on's script sets up the remote, and does the few things git can't do on its own: sending
-add-ons, listing the robot's deploy history, and managing the projects on the robot. LabVIEW's
-Deploy runs the same script. It's in the add-on's `vi.lib/systemcore-deploy` folder:
+add-ons, listing the robot's deploy history, managing the projects on the robot, and stopping and
+starting the robot program. LabVIEW's Deploy runs the same script. It's in the add-on's
+`vi.lib/systemcore-deploy` folder:
 
 | Platform | Script |
 |---|---|
@@ -179,13 +180,27 @@ systemcore-deploy deploy --addon "C:\Program Files\NI\LVAddons\wpilib" --addon "
 ```
 
 The robot gets the Systemcore build of each add-on's libraries, not your computer's. Unchanged
-add-ons aren't sent again, so naming them on every deploy costs little.
+add-ons aren't sent again, so naming them on every deploy costs little. When the deploy changes the
+robot's add-ons, it lists them first, with the robot's version and yours, and says when yours is
+older than the robot's.
+
+Your copy of a project opens with your computer's add-ons, not the ones the robot's program was
+deployed with, so `systemcore-deploy fetch` and `clone` compare the two (release add-ons carry
+their wpilib-labview version in `<add-on>/1/VERSION`): for each add-on, whether yours is the same,
+older, newer, other files, or missing. When yours are older or missing, they recommend updating
+them first: VIs that use what's newer in the robot's add-ons can show as broken, or work
+differently, with older ones. The comparison downloads the robot's add-ons once (later fetches get
+only what changed) and looks for yours in the add-ons folder the script is in, or in the folders
+named with `--addons-dir`. A robot that uses its image's add-ons (no deploy sent any) isn't
+compared.
 
 `systemcore-deploy deploy` is also a one-step deploy: it commits all uncommitted changes first (with
 `--message <text>`, or "Deploy to *robot*" as the message), then deploys. When the robot runs
 something your branch doesn't have, it stops and lists both sides; `--resolve robot` or `--resolve
 mine` then keeps one side as above. `--resolve merge` rebases your commits onto the robot's version
 when they're all on your computer alone, and merges otherwise, or when a rebase stops partway.
+When the robot already has exactly this deploy, there's nothing to send: if its program was stopped
+(with `stop`, or because it failed), `deploy` starts it again.
 
 ## History and rollback
 
@@ -302,34 +317,37 @@ shows (or the key's comment). While the team key is off, the robot keeps at leas
 If the robot's OS is reinstalled, its host key changes, and SSH refuses to connect. If you expect
 that, run `systemcore-deploy setup-remote --trust-new-hostkey`, which forgets the old key.
 
-## Stop, start, and restart a deployment
-
-You can stop, start, or restart the currently running deployment directly from the command line using SSH:
+## Stop, start, and restart the robot program
 
 ```sh
-ssh lvdeploy@<robot> stop
+systemcore-deploy stop       # stop the robot program
+systemcore-deploy start      # start it again
+systemcore-deploy restart    # stop it and start it again
 ```
-```sh
-ssh lvdeploy@<robot> start
-```
-```sh
-ssh lvdeploy@<robot> restart
-```
-- **stop** stops the currently running deployment.
-- **start** starts the deployed program.
-- **restart** stops and starts the deployed program again.
 
-These commands control the program already deployed to the robot; they do not upload or change project files.
+They control the program the robot already runs; they don't send or change anything. A stopped
+program stays stopped until `start`, the next deploy, or a reboot. They find the robot and the SSH
+key like the other commands (`--target`, `--key`), and on the robot itself they act on that robot.
+
+The script runs these commands on the robot over SSH with your deploy key, as the deploy account.
+Without the script, the same works with `ssh` (it needs the deploy key, as for `git push`), and
+`status` shows the deployed program and whether it runs:
+
+```sh
+ssh lvdeploy@<robot> stop        # also start, restart and status
+```
+
+The robot needs systemcore-labview 0.0.548 or later for these commands.
 
 ## Exit codes of the script
 
 | Code | Meaning |
 |---|---|
-| 0 | Done; for `deploy`, the robot runs the new program. |
+| 0 | Done; for `deploy`, the robot runs the new program, or (`RESULT STARTED`) it already had this deploy and its stopped program was started. |
 | 1 | Error; the output says what went wrong. |
 | 2 | The robot rejected the deploy because the entry VI is broken; the previous program keeps running. |
 | 3 | Deployed with a warning. |
-| 4 | Nothing to deploy: the robot already runs this commit. |
+| 4 | Nothing to deploy: the robot already runs this commit. Its program is running, unless the robot can't report its status (systemcore-labview before 0.0.548) or its robot program isn't LabVIEW's; then nothing was started. |
 | 10 | A choice is needed: rerun with `--resolve`. |
 
 ## How it works

@@ -1,6 +1,7 @@
 # Builds the native shim libraries that the add-ons' VIs call:
 #   FRC_NetworkTablesLV  (wpilib add-on)  NetworkTables, MrcLib, and data log wrappers
 #   FRC_REVLibLV         (REVlib add-on)  SPARK configuration parameter wrappers
+#   FRC_CTRELibLV        (CTRELib add-on) Phoenix 6 property node wrappers
 #
 # Configure with -DDEPS=build/deps/<platform>, filled by
 # `python scripts/fetch_natives.py --build-deps <platform>`; scripts/build-shims.sh does both.
@@ -73,7 +74,7 @@ find_dep(MRCLIB MrcLib)
 if(NOT NTCOREFFI OR NOT MRCLIB)
   message(FATAL_ERROR "ntcoreffi or MrcLib is missing from ${DEPS}/lib")
 endif()
-target_link_libraries(FRC_NetworkTablesLV PRIVATE "${NTCOREFFI}" "${MRCLIB}")
+target_link_libraries(FRC_NetworkTablesLV PRIVATE "${NTCOREFFI}" "${MRCLIB}" ${CMAKE_DL_LIBS})
 if(WIN32)
   target_link_libraries(FRC_NetworkTablesLV PRIVATE ws2_32)
 endif()
@@ -89,3 +90,11 @@ elseif(NOT (MSVC AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64"))
   # compiles to stubs that return kNotImplemented
   message(FATAL_ERROR "REVLibDriver is missing from ${DEPS}/lib")
 endif()
+
+# Loads CTRE_PhoenixTools at run time from its own folder, so it links to nothing of CTRE's; it
+# uses REV's headers for the SPARK property IDs that CTRELib's property nodes share
+lv_shim(FRC_CTRELibLV FRC_CTRELibLV CTRELib
+        FRC_CTRELibLV/CTRECanPhoenuixPropertyWrappers.cpp)
+target_include_directories(FRC_CTRELibLV PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/FRC_CTRELibLV/include"
+                           "${CMAKE_CURRENT_SOURCE_DIR}/common")
+target_link_libraries(FRC_CTRELibLV PRIVATE ${CMAKE_DL_LIBS})

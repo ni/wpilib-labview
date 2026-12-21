@@ -30,8 +30,19 @@ See [GitHub's official documentation](https://help.github.com/articles/using-pul
 - Point LabVIEW at the repository's add-ons by adding its `lvaddons` folder to
   `LVAddons.AdditionalLocations` in LabVIEW's configuration file (`LabVIEW.ini` on Windows,
   `labview.conf` on Linux), then restart LabVIEW.
-- Save VIs in the oldest supported LabVIEW version, and don't commit per-machine files
-  (`*.aliases`, `*.lvlps`, `*.UserState/`); `.gitignore` already excludes them.
+- Don't commit per-machine files (`*.aliases`, `*.lvlps`, `*.UserState/`); `.gitignore` already
+  excludes them.
+
+# Saving LabVIEW files
+
+Each pull request's VI review checks the VIs and controls it adds or changes against these rules.
+
+- Save them in the oldest supported LabVIEW version. Separate each one's compiled code from its source
+  (VI Properties » General); LabVIEW then saves the files under `lvaddons` in the version
+  `lvaddons/.lvversion` names, whichever LabVIEW you save them with.
+- Edit an add-on's files where LabVIEW loads the add-on from (the repository's `lvaddons`, set up as
+  above), so they link each other through `<vilib>` rather than by an absolute path only your machine has.
+- When you change a subVI's connector pane, check the VIs that call it still wire it as meant.
 
 # Testing
 
@@ -40,8 +51,63 @@ See [GitHub's official documentation](https://help.github.com/articles/using-pul
   Windows). It also runs `scripts/check_repo.py`, which checks the repository rules CI enforces.
 - The shim libraries in `src/` have no automated tests; exercise changes to them on a Systemcore
   robot, and check that each library exports what its `.exports` file lists.
+- `scripts/check_ctre_wrappers.py` (CI runs it before building; needs `pip install lvkit`) reads
+  every Call Library Function Node in CTRELib with lvkit and checks it against CTRE's declaration of
+  the function in the pinned phoenix6 wheel, or for `FRC_CTRELibLV` against the functions its C++
+  source defines: library, convention, and each parameter's type and how it's passed, a cluster
+  member by member. A call that doesn't match can hang LabVIEW or corrupt its memory. Parameters
+  that point at pointers, or pass an address the VI got elsewhere, aren't checked; run those calls
+  against CTRE's simulation build, which the Windows archive ships. It also checks the CTRE
+  functions the shim's C++ looks up, as its typedefs and structures declare them, against the wheel,
+  so a Phoenix 6 upgrade that changes one fails.
+- `tests/CTRELib/Run CTRELib Tests.vi` runs CTRELib against CTRE's simulated devices in LabVIEW on
+  Windows x64, where the add-on ships the simulation build of `CTRE_PhoenixTools` (point LabVIEW at
+  this repository's `lvaddons`, with the native libraries fetched and the shims built, see Getting
+  Started). It runs `Test <device>.vi` for the Talon FX, Talon FXS, CANcoder, CANdi, CANdle,
+  CANrange and Pigeon 2 one after another (about a minute and a half), each of which simulates the
+  device, opens it and sets the simulation's inputs, then checks that the getters read back what was
+  simulated, sets and reads back a position and sets the same one again, applies the device's
+  default configuration, and for the Talons sends control requests and checks the simulated motor
+  voltage and control mode. Each also runs `helpers/Test Getters.vi`, which calls every getter of
+  the device that `tests/CTRELib/getters.csv` lists through VI Server and checks it returns without
+  error. `python scripts/ctre_test_getters.py` writes `getters.csv` from the getter VIs and the
+  pinned phoenix6 wheel (CI runs it with `--check`), so adding or removing a getter, or a Phoenix 6
+  release that moves a signal, needs only that, not changes to the test VIs. A Talon's differential
+  and averaged signals report CTRE's RX timeout (-1003) without a differential mechanism, which
+  `getters.csv` allows. `passed` says whether every check passed; `failures` lists the ones that
+  didn't, `results` all of them. Run it from a fresh LabVIEW: a VI that hangs in CTRE's library can
+  only be stopped by quitting LabVIEW. The tests aren't part of the add-ons.
 - Test changes to the APIs on a Systemcore robot with a project created from the
   FRC robot project template.
+
+# Reviewing VI changes
+
+GitHub can't show what changed in a VI, so each pull request that changes LabVIEW files gets a VI review:
+before and after views of its VIs and controls (block diagram, front panel, connector pane and properties),
+made by [lvkit](https://github.com/pragmatest-dev/lvkit) without LabVIEW and published on the repository's
+GitHub Pages site, for the whole pull request and for each of its commits against its parent. A comment on
+the pull request and its "VI review" status link to it.
+
+- In a VI's view, select a change, choose **Copy link to change N** and paste the link in a comment on the
+  file in **Files changed**, or on the commit in a commit's review.
+- lvkit can miss changes (some data type changes, for one), so "no differences found" doesn't mean a file is
+  the same. Open a VI in LabVIEW when it matters.
+- The review also checks each added or changed VI and control against [the rules for saving
+  them](#saving-labview-files) and lists what doesn't follow them in its table and comment.
+- **Copilot's notes (advisory)** in the comment come from `scripts/vi_ai_review.py`: Copilot reads lvkit's
+  Python translation of each changed VI (the 15 most changed), with the pull request's description and how
+  the C libraries declare the functions the VI calls, and points out what may be bugs; then it reads them all
+  together for problems that span VIs, such as siblings wired differently. It can be wrong and miss things,
+  so check a note in the VI before acting on it. Each VI is one Copilot request, billed to the organization;
+  the repository variable `VI_REVIEW_COPILOT_MAX_VIS` changes how many it reads, and `VI_REVIEW_COPILOT=off`
+  turns the notes off.
+- The **VI Review** workflow (`.github/workflows/vi-review.yml`) runs for the pull request and triggers
+  **VI Review Publish** (`vi-review-publish.yml`), which runs `scripts/vi_review.py` from main. To review a
+  pull request again, run VI Review Publish from the Actions tab with its number. Reviews stay for 30 days.
+- To look at a review before it's published, run lvkit yourself: `pip install lvkit`, then
+  `lvkit diff before.vi after.vi --open`. VI Review Publish applies the fixes in `scripts/lvkit-patches` to
+  the lvkit it installs (each says what it fixes); apply them the same way to see what it would show:
+  `patch -p2 -d <site-packages> -i scripts/lvkit-patches/<fix>.patch`.
 
 # Developer Certificate of Origin (DCO)
 

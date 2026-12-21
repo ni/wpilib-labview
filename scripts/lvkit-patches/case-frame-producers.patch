@@ -1,0 +1,166 @@
+A fix for lvkit 0.9.1, applied by VI Review Publish after it installs lvkit (vi-review-publish.yml).
+
+lvkit diff compares each input with the one producer that feeds it, but an input fed through a Case
+Structure's output tunnel has one producer per frame, and lvkit kept only the last it found: a rewire in
+any other frame went unreported ("No changes detected"). This keeps every producer and compares them.
+Reported upstream as https://github.com/pragmatest-dev/lvkit/issues/376; remove this file once a
+release has the fix.
+diff --git a/src/lvkit/graph/diff.py b/src/lvkit/graph/diff.py
+index f613d1b..bedd68d 100644
+--- a/src/lvkit/graph/diff.py
++++ b/src/lvkit/graph/diff.py
+@@ -544,7 +544,7 @@ def _effective_sinks(
+     graph: InMemoryVIGraph,
+     vi: str,
+     structs: set[str],
+-) -> dict[str, tuple[WireEnd, WireEnd, frozenset[str]]]:
++) -> dict[str, list[tuple[WireEnd, WireEnd, frozenset[str]]]]:
+     """Contract wires through structure tunnels.
+ 
+     ``get_wires(vi, include_internal=True)`` gives internal edges as
+@@ -554,13 +554,14 @@ def _effective_sinks(
+     wire wrapped in a new case/loop keeps its producer->consumer identity, so
+     re-indentation is invisible to the diff.
+ 
+-    Returns sink TERMINAL id -> (effective source end, sink dest end, crossed),
+-    where ``crossed`` is the set of raw structure uids the contracted path
+-    threaded through (tunnel bridges it hopped). That set is the containment
+-    sieve's input: a wire whose path crosses an ADDED or REMOVED structure is
+-    an enclosure artifact (the wire is logically unchanged; it was just
+-    wrapped), so it must be suppressed. A LabVIEW input terminal takes exactly
+-    one wire, so each sink has a single effective producer.
++    Returns sink TERMINAL id -> every (effective source end, sink dest end,
++    crossed) that reaches it, where ``crossed`` is the set of raw structure
++    uids the contracted path threaded through (tunnel bridges it hopped). That
++    set is the containment sieve's input: a wire whose path crosses an ADDED or
++    REMOVED structure is an enclosure artifact (the wire is logically
++    unchanged; it was just wrapped), so it must be suppressed. A LabVIEW input
++    terminal takes exactly one wire, but through a Case Structure's output
++    tunnel that wire has one producer per frame, so a sink can have several.
+     """
+     wires = graph.get_wires(vi, include_internal=True)
+ 
+@@ -581,7 +582,7 @@ def _effective_sinks(
+         uid = uid_of(node_id)
+         return uid if uid in structs else None
+ 
+-    sinks: dict[str, tuple[WireEnd, WireEnd, frozenset[str]]] = {}
++    sinks: dict[str, list[tuple[WireEnd, WireEnd, frozenset[str]]]] = {}
+     for w in wires:
+         if uid_of(w.source.node_id) in structs:
+             continue  # start only from real (non-tunnel-bridge) producers
+@@ -601,7 +602,7 @@ def _effective_sinks(
+                 for nxt in out_edges.get(term_id, []):
+                     stack.append((nxt, crossed2))
+             else:
+-                sinks[term_id] = (w.source, dest_end, crossed)
++                sinks.setdefault(term_id, []).append((w.source, dest_end, crossed))
+     return sinks
+ 
+ 
+@@ -811,6 +812,11 @@ def _sink_sort_key(key: tuple[str, object]) -> tuple:
+     return (uid_sort(node_key), term_rank)
+ 
+ 
++def _source_sort_key(entry: _SinkEntry) -> tuple:
++    """A sink entry's order by its (canonical) source node and terminal."""
++    return _sink_sort_key((entry[0], entry[1]))
++
++
+ def _wire_changes(
+     graph_a: InMemoryVIGraph,
+     graph_b: InMemoryVIGraph,
+@@ -979,39 +985,69 @@ def _wire_changes(
+         structs: set[str],
+         vi_self: str,
+         base_side: bool,
+-    ) -> dict[tuple[str, object], _SinkEntry]:
++    ) -> dict[tuple[str, object], list[_SinkEntry]]:
+         raw = _effective_sinks(graph, vi, structs)
+-        out: dict[tuple[str, object], _SinkEntry] = {}
+-        for src_end, dest_end, crossed in raw.values():
+-            node_key = canon(dest_end.node_id, vi_self, base_side)
+-            term_key = dest_end.index if dest_end.index is not None else dest_end.name
+-            src_key = canon(src_end.node_id, vi_self, base_side)
+-            src_term_key = src_end.index if src_end.index is not None else src_end.name
+-            # Canonicalize crossed structure uids to base-space so they compare
+-            # against ``changed_structs`` (a structure LabVIEW re-keyed is not a
+-            # changed structure — only genuinely added/removed ones are).
+-            crossed_canon = frozenset(
+-                u if base_side else b_of_h.get(u, u) for u in crossed
+-            )
+-            out[(node_key, term_key)] = (
+-                src_key,
+-                src_term_key,
+-                src_end,
+-                dest_end,
+-                crossed_canon,
+-            )
++        out: dict[tuple[str, object], list[_SinkEntry]] = {}
++        for producers in raw.values():
++            for src_end, dest_end, crossed in producers:
++                node_key = canon(dest_end.node_id, vi_self, base_side)
++                term_key = (
++                    dest_end.index if dest_end.index is not None else dest_end.name
++                )
++                src_key = canon(src_end.node_id, vi_self, base_side)
++                src_term_key = (
++                    src_end.index if src_end.index is not None else src_end.name
++                )
++                # Canonicalize crossed structure uids to base-space so they compare
++                # against ``changed_structs`` (a structure LabVIEW re-keyed is not
++                # a changed structure — only genuinely added/removed ones are).
++                crossed_canon = frozenset(
++                    u if base_side else b_of_h.get(u, u) for u in crossed
++                )
++                entries = out.setdefault((node_key, term_key), [])
++                if all((e[0], e[1]) != (src_key, src_term_key) for e in entries):
++                    entries.append(
++                        (src_key, src_term_key, src_end, dest_end, crossed_canon)
++                    )
+         return out
+ 
+     sinks_a = keyed_sinks(graph_a, va, structs_a, va, True)
+     sinks_b = keyed_sinks(graph_b, vb, structs_b, vb, False)
+ 
++    def changed_producers(
++        key: tuple[str, object],
++    ) -> list[tuple[_SinkEntry | None, _SinkEntry | None]]:
++        """The sink's producers that differ between versions, paired: a sink
++        fed through a Case Structure's output tunnel has one producer per frame,
++        and only the frames whose producer changed are a change. A producer
++        both versions have is unchanged; the rest pair in source order, and an
++        unpaired one is an added (None, head) or removed (base, None) source."""
++        list_a = sinks_a.get(key, [])
++        list_b = sinks_b.get(key, [])
++        ids_a = {(e[0], e[1]) for e in list_a}
++        ids_b = {(e[0], e[1]) for e in list_b}
++        only_a = sorted(
++            (e for e in list_a if (e[0], e[1]) not in ids_b), key=_source_sort_key
++        )
++        only_b = sorted(
++            (e for e in list_b if (e[0], e[1]) not in ids_a), key=_source_sort_key
++        )
++        return [
++            (
++                only_a[i] if i < len(only_a) else None,
++                only_b[i] if i < len(only_b) else None,
++            )
++            for i in range(max(len(only_a), len(only_b)))
++        ]
++
+     cterms = changed_terms or set()
+ 
+     changes: list[ElementChange] = []
+-    for key in sorted(set(sinks_a) | set(sinks_b), key=_sink_sort_key):
+-        entry_a = sinks_a.get(key)
+-        entry_b = sinks_b.get(key)
+-
++    for key, entry_a, entry_b in (
++        (key, entry_a, entry_b)
++        for key in sorted(set(sinks_a) | set(sinks_b), key=_sink_sort_key)
++        for entry_a, entry_b in changed_producers(key)
++    ):
+         # CONTAINMENT SIEVE (sieve #3): if the base- or head-side contracted
+         # path threads through a genuinely added/removed structure, this wire
+         # is an ENCLOSURE artifact — the wire is logically unchanged; it was

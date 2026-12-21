@@ -1,5 +1,5 @@
 {
-  "wpilibVersion": "2027.0.0-alpha-8",
+  "wpilibVersion": "2027.1-1.0-beta",
   "repositories": {
     "wpilib": "https://frcmaven.wpi.edu/artifactory/release",
     "rev": "https://maven.revrobotics.com"
@@ -28,12 +28,12 @@
         "osxuniversal"
       ],
       "sha256": {
-        "linuxsystemcore": "83212738741975c251e75107990fd123ff4aee488e40bfa3137de0da19869f93",
-        "windowsx86-64": "949d2401f4faed52b74d7e07427f24a0eb9838eead7a156014a0289e5f2fa6b2",
-        "windowsarm64": "e968fb99c5382096c4377ca1a0259197f0e15ae5da26860e8939955e05c148c7",
-        "linuxx86-64": "1c48f6fdde57e895aadc387237d61076d4931ee8ecfd668f599d7668e2bae2a0",
-        "linuxarm64": "30538acdf074cce1670c61b2ac0e41153fc6fd8a10840f9b36888594ff4a0f04",
-        "osxuniversal": "b44dffe1d7818138c9666a22408f5df9e176c19fdfe5d7ade52998cffbf05bc4"
+        "linuxsystemcore": "6191e773ddd7eee5f4eb30f9ceb5b20be904eba08af06229ffba037a4eb64dfb",
+        "windowsx86-64": "7ef11b5cbd33d8c47d2d1b52257b22bab228a761965fd984b80068bbb1fd71eb",
+        "windowsarm64": "836bd477c5d566ad906e233953d5f92343629d8951666d3d6ef7cb9b574fe637",
+        "linuxx86-64": "97034e04881497fe7065ca6cd1cbc8738528a44e612595a69b09e76362ad5fd5",
+        "linuxarm64": "e56a8ece431c58d81c8b0fee45b892a650c8d19fa80742b012f3a8ef6820454e",
+        "osxuniversal": "aa493beae32603b669e1182844aeaebec59344ea490b6fc8fe4161620a07dc98"
       }
     },
     {
@@ -52,13 +52,13 @@
       ],
       "headers": true,
       "sha256": {
-        "linuxsystemcore": "d0bfdcb8dcc6b2d6c342f34f9987ae3a8ca8111e53e84deb5194335ec778d153",
-        "windowsx86-64": "150ed5f8155c0b8b87fe09e3559dfb19159ecef4d436c7d885abc58481c25eb4",
-        "windowsarm64": "f6c6955b5758afad8f9ed520417439b1a84da6ba7e6663f4f50f33b06143c45b",
-        "linuxx86-64": "659890b455c8bb18fd5799bd27cbd67cc2c1eddae32bfc9eb9c36b37c4eaa11a",
-        "linuxarm64": "60172b99b42195c7bb33712533ca3e03c5f05aa7b1d916fb0e782205eddc7e19",
-        "osxuniversal": "2ebd85479a7e8ace71cc236a2b256608b63044fa031aa4e9e64b16e21a41207a",
-        "headers": "826338e6a862f2030cf3cc1fd3001e5b61c583affde27ee5e5bf153c51a14d1c"
+        "linuxsystemcore": "26042d94b20c77f02dfa2d3c65594b464ef6ba4104c898fa23a8f7251e9ec3b6",
+        "windowsx86-64": "d1f9f05468feb3debfd81e9230ca3ab96ce084b1ec341b118cce6de07c4912e2",
+        "windowsarm64": "3750d20f3ab135f25d22a89a2285b79f029fd0368af3e47deab86fc71a76c53f",
+        "linuxx86-64": "1425ff3d376b4c85527d6db7752a4119f5d6cff5dba00d4862edb4e24c1eb7a0",
+        "linuxarm64": "c808994fdc2bce67b36b78e6f49cb5e3be95cdcdcc3bf3c7c92d6475b470b6c8",
+        "osxuniversal": "ea3b4443f5f196a8502de2a722a996b0f3a5d7625ee37abcb7e10e1fcfda8be8",
+        "headers": "6a2eeeafdc408c8a403518e503791fba8b08c93308e851648bd91fdbaf52a311"
       }
     },
     {
@@ -77,12 +77,12 @@
       ],
       "headers": true,
       "sha256": {
-        "windowsx86-64": "7d4b856bb5a60571b3552c75d10eaeff7fadf9bca71552e02d3f296890e56282",
-        "windowsarm64": "6f4edff5d6e590db569fedd99ed003a4cde761f6e99e54e208451c08d6706841",
-        "linuxx86-64": "61a07c9f8311a677cc540bd0a952ad088b56af06d1c4bed3bb675037bbc1c471",
-        "linuxarm64": "afb9cc1fc04a6ee7cf29a5017bae92d677eae6015b6c68f645bc46942ad450cc",
-        "osxuniversal": "9e97af9e3a6659300429528369456bf1348b2cd9ddb939cf5556dca075b37ff5",
-        "headers": "30b8a860cee7b46992d0239a345260d9e7271f837a76b071e89c7ccf790f0c0f"
+        "windowsx86-64": "8d2974232977fb173fe944ec521c624bec1e8fc746bedf1b2f1537450666389d",
+        "windowsarm64": "5a67604894d96b65bf6fa04cfc7d87ec7d13a03053907026741a99eae1f8a85e",
+        "linuxx86-64": "5885546ebea5c7c91356abad38fa1a9bdf736c210a071ed0ca51a5a53c225751",
+        "linuxarm64": "fb12fb1c1a1d665cadd974765d12eb3380ffbf715c0a6a4465fb3843a0b47af4",
+        "osxuniversal": "b9a73004170ef49f43dafbcfe19b615198058a6a4c36a152b405347417361eb7",
+        "headers": "313a9ba2cb39b33fd35c5cbd11fa31c803247460a0174a651aa7ce1193b7b967"
       }
     },
     {
@@ -100,11 +100,11 @@
         "osxuniversal"
       ],
       "sha256": {
-        "windowsx86-64": "15f6c6c27d141ae85633ffed818dabe82d53ee5c16fd3cee4f42a23145fe097d",
-        "windowsarm64": "5307e7fc14e37872d587341280a6a0af362c533da5d0a60a3158400a60e8f963",
-        "linuxx86-64": "af3ed838b551c65e0b3c0e708824999dfb1dbbaafcc952a7c0245062efe0a5b2",
-        "linuxarm64": "5d539cb04bc53858b21d26aad1ca4ea9f6453e35359bdf9e063f82c05b96b5e8",
-        "osxuniversal": "d76eea7c8760a9f485a0444d341035c2161debcb15c5efe8d9f7bbb905910960"
+        "windowsx86-64": "aa2e8eb631a03066f0a4029df9a0ad0f8c3385c386ee40569cc2801c5c17f46e",
+        "windowsarm64": "b830bea248c5ba8256e093d0ddb3ee5a092ae8793d42e08961e3706bc4af1e4e",
+        "linuxx86-64": "0bf6e2704b6209bb13a9cb801a3a86d224b382b776c4c90edc9a9323c6e1cff4",
+        "linuxarm64": "b82d35ebf0a31328fab9d613395fa6abfd2ccfd9a35864c01821bc46ed321f7d",
+        "osxuniversal": "0164daf7df70ef9f15b90aa5d8c9ba98d277714db803538b56c9b4d70bf00a4c"
       }
     },
     {
@@ -122,11 +122,11 @@
         "osxuniversal"
       ],
       "sha256": {
-        "windowsx86-64": "5b91661afc0dc8470c9842418ff79c90ba19a717ae04fbd301d2ec96e12aa3aa",
-        "windowsarm64": "5666650997595102de70d0d503a655266cf4496bfb74712d1f02af77f787a582",
-        "linuxx86-64": "7a0ca32d89026506eeb7c127fb5609e8e2136a2b524c5d192bea3d0208573205",
-        "linuxarm64": "97cfd3bfda3d0c33ec930c587e765217686e5a3e48fc862edd06c9089d223add",
-        "osxuniversal": "d82ae35c7abc76afc30afe89837b5caa95e66b04e203fb37ae65f5045bc8e326"
+        "windowsx86-64": "c5a6eca5d1423b544d29e7c1eff35c09b398d6dfb201f0a00449805a476fe1b3",
+        "windowsarm64": "668eeb123cf8f386b058fdfbba5baad0c85eeac3c3a204b09fbe39f04cf9e280",
+        "linuxx86-64": "351723be7e9d55d9a86948a9a227b9963da64c7765acbce5c5b83274a4669c9f",
+        "linuxarm64": "4ebe615d870b8e73767390be61600e09fcf94652adff2bc950074efed6bdf0fe",
+        "osxuniversal": "0aa0be0db1a218dcf2b2df0fe119cd032f2564bdba7f9bc043bff8a1ae94efc7"
       }
     },
     {
@@ -144,11 +144,11 @@
         "osxuniversal"
       ],
       "sha256": {
-        "windowsx86-64": "192f07d3ed9b88deb58f361c34785410a9d07f7530c9998923dd6e6001f76c35",
-        "windowsarm64": "5aac8c07eb60e8a8c6899ff3f69e7251d599c8f314487ec216f0c01ae6deb08c",
-        "linuxx86-64": "96f1bd18b1393f05941975dea9f2cba8b37de50f02416a4049bfdfa09d084057",
-        "linuxarm64": "b5dc7db0e62dacd95953f3cefef8e4443987839ea460fac979126df0e85dcb8f",
-        "osxuniversal": "839b40f59854aa43d9dc827631108b94869b27e3323b195c67867ab5ec7a64b7"
+        "windowsx86-64": "138f4ac876fd987052ed558a0f37b4a687b0d4fe2e4ee2bc3d9b810804a339b3",
+        "windowsarm64": "f2e68c7731082e83e30ea5136307be9d649b6f9eeb338ed8f0dae5645729ce83",
+        "linuxx86-64": "27008050c787dacefc11de95be62722d234431cd4c4ab218f011e5c2f56fb395",
+        "linuxarm64": "80ce076ef1153b202bfe43583f7ca1c502a0e1d1ce151c52f5d6f59486232eed",
+        "osxuniversal": "37b142f1f14e94bf0b53c8644e6cc5b23e8bf7cfba993fef360e0871a1af6f59"
       }
     },
     {
@@ -156,7 +156,7 @@
       "repository": "wpilib",
       "group": "org.wpilib.mrclib",
       "name": "mrclib-cpp",
-      "version": "2027.1.0-alpha-1-136-g6c9a137",
+      "version": "2027.1.3",
       "comment": "Systemcore's image provides MrcLib; its Maven build is a link-only stub",
       "platforms": [
         "windowsx86-64",
@@ -170,13 +170,13 @@
       ],
       "headers": true,
       "sha256": {
-        "windowsx86-64": "b0a98e27aa9c57238fbcdd2d407d58b8d7aed51a8204cc4601ad3b2a9b42410c",
-        "windowsarm64": "3f60c5780100e53f01e48d418386fdc38f564ad03b22eeb54f02536bea9e5a6a",
-        "linuxx86-64": "7f7f399d46204e41ba5d10c8a20155d4d0225f5e12e925d2e2be97a325030c54",
-        "linuxarm64": "a438bdc076a96ce460cad6651a643074a1110234b52c363a6525cb955bf720b2",
-        "osxuniversal": "0a4608fa3ddbc795f23fcb31edf71595dc20757f3ae3761ea229474e16ee8006",
-        "linuxsystemcore": "6cce76fe59dae68fbf6b91bc9459562db52cea3a5b03667906d52c90bace9d6c",
-        "headers": "0445aa0051e36e8fe266c1b58f34d17ae756ef1bc6e5d45121e4b01078774a1e"
+        "windowsx86-64": "8365e77d48d56013b4e0d323e003b9de47b7678ed9cebc107dc49bef3b1980ce",
+        "windowsarm64": "2b86f455dd20ccdeb4791ff13a92f35beccb24efaf188a7f73ea348e861ac979",
+        "linuxx86-64": "440e818329856ad0877f486a7b503f6a8b5020f2b5c2b31768c47e521b56b5eb",
+        "linuxarm64": "a5336fec10a9582769fc7cc0c256b65b6baf01636c19123b088288b733c83794",
+        "osxuniversal": "1ff540b23c19d1082e0f20857849cbbacf95ac4a6216a86c86de8795e353fec5",
+        "linuxsystemcore": "53bb1c6c7526bdfd12b4713468fd08dcead0cff2a0a1e2640a590092895efa84",
+        "headers": "5a259c5bc18f98127f0367bb3de3c75815df63e611d9e1d90248c1ddd0d4cfd0"
       }
     },
     {
@@ -194,11 +194,11 @@
         "osxuniversal"
       ],
       "sha256": {
-        "linuxsystemcore": "67bbc01b67e2a0cf6f3d4d75ea408f84930fb7e63efad1ade3ae06e3e199f016",
-        "windowsx86-64": "88b0ad3c6d35217444dc7c6965a4b594b1f6fc294e393e65f00b62c7829edb86",
-        "linuxx86-64": "17d9872ffe943c2a35d4ac7c044f06f095146225078a7cf011b90cb070174b75",
-        "linuxarm64": "47d5856b191b3a99b95c02400d95c9b909c493ff7efd67a51924e15504b86bc7",
-        "osxuniversal": "cf5eb280fa6db28372b015cbc0e05b12273a84b8a70d47f55e7c82fd2c4df44c"
+        "linuxsystemcore": "12715d0f3d6ada43cf87fe461dab6ed3c2f3d21f37fb6e7b36d59c8f26e37edc",
+        "windowsx86-64": "569871fdb3eb20e21d180b54b609975c0c78a2f760d6b53704c2dd503e391f19",
+        "linuxx86-64": "f4fd0dda3e091a1282b21756fad2c300a6a07f3d344742b78874959ed8de0657",
+        "linuxarm64": "4fa3c1302bcfe6abb7b33fea077c258798082714bd0903ba5ab0728aec9dd958",
+        "osxuniversal": "7122238ea588af4ccbc51306c181323916ff4627a3fc4de90345508643034fd0"
       }
     },
     {
@@ -215,10 +215,10 @@
         "osxuniversal"
       ],
       "sha256": {
-        "windowsx86-64": "cc7087a413f7fb05e7dd75b7ceeb5f3fef79871e348967c0d4339a5b29ac87be",
-        "linuxx86-64": "b90af09d5367a85b1e2b1b1d59fc6e71f61f41a3636653f08a30cae4b1bcd378",
-        "linuxarm64": "92113b8d8657d31f69540647922868152923b755278095c95b3c537fd4495628",
-        "osxuniversal": "9144d82c5148e6951d762bf96b347b8e198d72fdc2c77f542e1f91a724c73cda"
+        "windowsx86-64": "cc2401e0f6b7068719844102759b93e412246a1660cbff13a8ab15310745c6d0",
+        "linuxx86-64": "25009e507b622265862b3e47f20193ff3fd51419bc4e1354cc8beaf8603cd15c",
+        "linuxarm64": "5bb92b4bfa3c30235092bee040b92bdac15aa39dce8079162f3ebfecf6de43a6",
+        "osxuniversal": "caa256eaa38b41e6a1a1b493a157028db1a937e8746d9c1c26005c9cc68b9dfb"
       }
     },
     {
@@ -235,10 +235,10 @@
         "osxuniversal"
       ],
       "sha256": {
-        "windowsx86-64": "2c1462998be16174b32678b01945d4dd5676e4601974f5fef3bad97422a04691",
-        "linuxx86-64": "b2d2f4936b77a0a7e6a6357ca906a46d4bdccd92c3394f8997e77603546a2174",
-        "linuxarm64": "3e791458d22e2c039cf8ccdad47f01a98e3b5b1cf46345d50890d8c6d4bf6a09",
-        "osxuniversal": "bb0d6420b243d233eaaa92e62f9074446767c8a00c988ee9ad2fbcf35d443eec"
+        "windowsx86-64": "5b8aa18783d60156cae874e92c8953ff0b35daa7b66a337df298ad3fc5bd3af6",
+        "linuxx86-64": "8f884bfc1041c0720a67f027d291cd9c69b2e15546cb25a443223431b556ec16",
+        "linuxarm64": "907b78ed61ad55a719ddd08b2f087c8799b73c7b39644ef083db3b8aa83c19a3",
+        "osxuniversal": "4b361c542b10bff5a2f571e6002a62e161845d47ff42a299b09167ebaf0ddf68"
       }
     },
     {
@@ -317,6 +317,60 @@
         "linuxx86-64": "895f5ba053baec29555485763d6128c2f9a502ed374d8ba857c5bad8e4689ea4",
         "linuxarm64": "45e0aa1a322f06e6880d5736f892468b5d83c57535224ff2d95dda6feb2a08f9",
         "osxuniversal": "7c5c9b4a9847fd42eba3aa48d60f4860cd2661ecb69aab5de7fee09a368ce072"
+      }
+    }
+  ],
+  "wheels": [
+    {
+      "addon": "CTRELib",
+      "name": "phoenix6",
+      "version": "26.70.0a2",
+      "comment": "CTRE Phoenix 6 for WPILib 2027 alpha-7/8 (wpilibsuite/SystemcoreTesting). The VIs call CTRE_PhoenixTools' C API. Only Systemcore talks to CAN devices, so it gets the hardware build; the desktops get the simulation build under that name, with the device libraries it loads",
+      "libraries": {
+        "CTRE_PhoenixTools": "CTRE_PhoenixTools_Sim",
+        "CTRE_SimTalonSRX": "CTRE_SimTalonSRX",
+        "CTRE_SimVictorSPX": "CTRE_SimVictorSPX",
+        "CTRE_SimPigeonIMU": "CTRE_SimPigeonIMU",
+        "CTRE_SimProTalonFX": "CTRE_SimProTalonFX",
+        "CTRE_SimProTalonFXS": "CTRE_SimProTalonFXS",
+        "CTRE_SimProCANcoder": "CTRE_SimProCANcoder",
+        "CTRE_SimProPigeon2": "CTRE_SimProPigeon2",
+        "CTRE_SimProCANrange": "CTRE_SimProCANrange",
+        "CTRE_SimProCANdi": "CTRE_SimProCANdi",
+        "CTRE_SimProCANdle": "CTRE_SimProCANdle"
+      },
+      "platform_libraries": {
+        "linuxsystemcore": {
+          "CTRE_PhoenixTools": "CTRE_PhoenixTools"
+        }
+      },
+      "files": {
+        "linuxsystemcore": {
+          "url": "https://wpilib.jfrog.io/artifactory/api/pypi/wpilib-python-release-2027/phoenix6/26.70.0a2/phoenix6-26.70.0a2-cp311-abi3-linux_systemcore.whl",
+          "sha256": "ef163cec0358965d3857de2b05e907f76acdcea193bf230fc3b3e391873322e3"
+        },
+        "windowsx86-64": {
+          "url": "https://files.pythonhosted.org/packages/38/f5/568919b1771a89e0ac2d769beb4a559129a6f89af74e421648bc2554d71b/phoenix6-26.70.0a2-cp311-abi3-win_amd64.whl",
+          "sha256": "cf4c24100cbb8eb27c814de62ec276404442c8fbd4d4479acf6b3e0b67f186ef"
+        },
+        "linuxx86-64": {
+          "url": "https://files.pythonhosted.org/packages/c7/d3/783fd6901f347bf5e95d19a9f0a0685438b30a13165f96ecdde21bb4c75f/phoenix6-26.70.0a2-cp311-abi3-manylinux_2_35_x86_64.whl",
+          "sha256": "534487ccecea4e32004e4c3f18c26a3f94124ce03fecaefc69cd05012c255a73"
+        },
+        "linuxarm64": {
+          "url": "https://files.pythonhosted.org/packages/9f/a0/88a9911fdc939e54d2f4bf851593cdbe1c43f66c9721199bc38532638e89/phoenix6-26.70.0a2-cp311-abi3-manylinux_2_35_aarch64.whl",
+          "sha256": "aa35c677f6106fa6c6f9afe8cca921f14ccbe9ad85ca5a7836403f7599de6f31"
+        },
+        "osxuniversal": {
+          "url": "https://files.pythonhosted.org/packages/10/46/2c46a6aef7137388e1835dcb447c173cbbaaa43cfd36693ba16d93e8a74f/phoenix6-26.70.0a2-cp311-abi3-macosx_13_0_universal2.whl",
+          "sha256": "ae6098b919ee507619d2ef9ac4df9c091e33f824850463de73f7cc54a2695585"
+        }
+      },
+      "notices": {
+        "CTRE_LICENSE.txt": {
+          "url": "https://raw.githubusercontent.com/CrossTheRoadElec/Phoenix-Releases/63915c83a089482cc63c511518c9edc6dbce9659/CTRE_LICENSE.txt",
+          "sha256": "129fa74a8f62669ac55e2aaa595dff0be82ebe94867b2c45fe50d3fb67db46f6"
+        }
       }
     }
   ]

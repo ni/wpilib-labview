@@ -4,7 +4,7 @@
 - No native binaries or per-machine LabVIEW files are tracked (natives come from natives.json).
 - Each add-on has a valid lvaddoninfo.json whose AddonName matches its folder.
 - natives.json pins a sha256 for every artifact zip it lists (platforms, link-only platforms, and
-  headers), so every download is verified before use.
+  headers), and for every wheel and notice file, so every download is verified before use.
 - WPILib's own libraries use "version": "wpilib", so wpilibVersion alone sets the WPILib release
   that a build (and its version, scripts/version.py) tracks.
 - Every platform in natives.json has an archive name in scripts/package.py.
@@ -49,7 +49,7 @@ def main():
                 errors.append(f"{info.relative_to(ROOT)}: missing {key}")
 
     manifest = json.loads((ROOT / "natives.json").read_text(encoding="utf-8"))
-    if not re.fullmatch(r"\d{4}\.\d+\.\d+(-[0-9A-Za-z.-]+)?", manifest.get("wpilibVersion", "")):
+    if not re.fullmatch(r"\d{4}\.\d+(\.\d+)?(-[0-9A-Za-z.-]+)?", manifest.get("wpilibVersion", "")):
         errors.append(f"natives.json: wpilibVersion {manifest.get('wpilibVersion')!r} isn't a WPILib version")
     for platform in manifest["platforms"]:
         if platform not in ASSETS:
@@ -74,12 +74,26 @@ def main():
         extra = set(art["sha256"]) - set(pinned)
         if extra:
             errors.append(f"{label}: sha256 for unlisted classifier(s) {sorted(extra)}")
+    for wheel in manifest.get("wheels", []):
+        label = f"natives.json wheel {wheel['name']}"
+        if wheel["addon"] not in names:
+            errors.append(f"{label}: add-on {wheel['addon']!r} doesn't exist")
+        for platform in list(wheel["files"]) + list(wheel.get("platform_libraries", {})):
+            if platform not in manifest["platforms"]:
+                errors.append(f"{label}: unknown platform {platform!r}")
+        pinned = [(p, f) for p, f in wheel["files"].items()] + list(wheel.get("notices", {}).items())
+        for what, entry in pinned:
+            if not entry.get("url", "").startswith("https://"):
+                errors.append(f"{label} {what}: the url must be https")
+            if not re.fullmatch(r"[0-9a-f]{64}", entry.get("sha256", "")):
+                errors.append(f"{label} {what}: no sha256")
 
     for e in errors:
         print(f"::error::{e}")
     if errors:
         sys.exit(1)
-    print(f"OK: {len(addons)} add-ons, {len(manifest['artifacts'])} pinned native artifacts")
+    print(f"OK: {len(addons)} add-ons, {len(manifest['artifacts'])} pinned native artifacts, "
+          f"{len(manifest.get('wheels', []))} pinned wheels")
 
 
 if __name__ == "__main__":
