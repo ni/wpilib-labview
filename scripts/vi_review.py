@@ -75,7 +75,7 @@ SAVED_NOTE = re.compile(r"(no longer )?saved with [a-zA-Z ,]+")
 HEALTH = re.compile(rb"data-lv-health='(\{[^']*\})'")
 FINDINGS = 20                    # findings kept for one file
 # The rules for LabVIEW files the review checks (CONTRIBUTING.md, "Saving LabVIEW files"), as the comment says them
-RULES = {"absolute": "Link other files by absolute path",
+RULES = {"absolute": "Link other files by absolute path or outside the repository",
          "version": "Saved in a newer LabVIEW than .lvversion asks for",
          "compiled": "Keep their compiled code",
          "callers": "Changed the connector pane of a subVI other VIs call"}
@@ -413,29 +413,44 @@ def link_paths(data):
 def resolve_link(absolute, parts, caller, roots):
     """The repository paths a link recorded in caller can name: under each add-on's folder for a symbolic
     one (<vilib>: roots["<vilib>"]), else from caller, each leading empty component a level up (the first
-    one to caller's folder). None for an absolute path or a symbolic folder the repository doesn't have."""
+    one to caller's folder). None for an absolute path, a symbolic folder the repository doesn't have, or a
+    relative path that leaves the repository."""
     if not parts:
         return []
     if parts[0].startswith("<"):
         return ["/".join([root, *parts[1:]]) for root in roots.get(parts[0], [])]
     if absolute:
         return []
-    folder, i = caller.split("/"), 0
-    while i < len(parts) and parts[i] == "":
-        folder.pop()
-        i += 1
-    return ["/".join(folder + parts[i:])]
+    folder, ups = caller.split("/"), leading_ups(parts)
+    if ups > len(folder):
+        return []
+    return ["/".join(folder[:len(folder) - ups] + parts[ups:])]
 
 
-def absolute_links(path):
-    """What path links to by an absolute path, rather than through a symbolic folder (<vilib>, ...) or
-    relative to itself, as LabVIEW writes it (/ on Linux is a first component "host")."""
+def leading_ups(parts):
+    """How many levels up a relative link goes before naming folders: its leading empty components."""
+    ups = 0
+    while ups < len(parts) and parts[ups] == "":
+        ups += 1
+    return ups
+
+
+def links_elsewhere(path, rel):
+    """What path (rel in the repository) links to by an absolute path, rather than through a symbolic folder
+    (<vilib>, ...), or by a relative one that leaves the repository, as LabVIEW writes it (/ on Linux is a
+    first component "host"; .. for each level up)."""
     found = []
     for absolute, parts in link_paths(path.read_bytes()):
-        if absolute and parts and not parts[0].startswith("<"):
+        if not parts or parts[0].startswith("<"):
+            continue
+        if absolute:
             shown = "/" + "/".join(parts[1:]) if parts[0] == "host" else "/".join(parts)
-            if shown not in found:
-                found.append(shown)
+        elif leading_ups(parts) > len(rel.split("/")):
+            shown = "/".join(".." if p == "" else p for p in parts)
+        else:
+            continue
+        if shown not in found:
+            found.append(shown)
     return found
 
 
@@ -459,12 +474,12 @@ def findings(c, lvkit, changes):
     (CONTRIBUTING.md): [rule, sentence] for each rule it breaks (RULES)."""
     after = lvkit.head_tree / c.path
     notes = []
-    links = absolute_links(after)
+    links = links_elsewhere(after, c.path)
     if links:
-        notes.append(["absolute", f"links {len(links)} file{'s' if len(links) > 1 else ''} by absolute path "
-                                  f"({links[0]}{', ...' if len(links) > 1 else ''}), which other machines don't "
-                                  f"have: save it where LabVIEW loads the add-on from, so it links them "
-                                  f"through <vilib>"])
+        notes.append(["absolute", f"links {len(links)} file{'s' if len(links) > 1 else ''} by absolute path or "
+                                  f"outside the repository ({links[0]}{', ...' if len(links) > 1 else ''}), which "
+                                  f"other machines don't have: save it where LabVIEW loads the add-on from, so it "
+                                  f"links them through <vilib>"])
     try:
         version, separate = saved_with(after.read_bytes())
     except (ValueError, KeyError, IndexError, struct.error):
