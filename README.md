@@ -60,7 +60,9 @@ The add-ons call two kinds of native libraries, neither of which is committed he
   add-on's `resource` folder.
 - **The shim libraries** `FRC_NetworkTablesLV` (wpilib), `FRC_REVLibLV` (REVlib) and
   `FRC_CTRELibLV` (CTRELib), which adapt those libraries to LabVIEW. Their source is in
-  [`src/`](src); see [Building](#building). `FRC_CTRELibLV` backs CTRELib's property nodes (the
+  [`src/`](src); see [Building](#building). `FRC_REVLibLV` backs REVlib's property nodes and passes
+  on REVlib's calls into REV's C API (see below).
+  `FRC_CTRELibLV` backs CTRELib's property nodes (the
   `CTREPhoenix` class: open a refnum with `CTREPhoenix Open.vi`): it loads `CTRE_PhoenixTools` from
   the add-on and reads and writes Phoenix 6 configs and status signals, using the SPARK property IDs
   REVlib's property nodes have. It also passes on the CTRE calls whose structs hold the CAN bus name
@@ -116,10 +118,20 @@ Notes:
   place, and `1/systemcore/desktop-files`, which lists the desktop files they replace. When the
   deploy tool sends an add-on to a robot, it sends those instead of the desktop libraries, so the
   robot gets the add-on exactly as `wpilib-labview-systemcore.zip` has it.
-- REVlib's `REVLibWpi` uses the HAL in the wpilib add-on, so the robot program has to initialize
-  the HAL (`HAL_Init.vi`) before it calls REVlib VIs.
-- REV doesn't publish Windows arm64 libraries, so `wpilib-labview-win-arm64.zip` has no REV libraries,
-  and its `FRC_REVLibLV` returns "not implemented" for every call.
+- REVlib's VIs don't call `REVLibDriver` directly: they call functions of the same names and
+  prototypes in `FRC_REVLibLV`, which loads REV's libraries from the add-on's folder the first time
+  one is called. `REVLibDriver` links against the HAL and the other WPILib libraries in the wpilib
+  add-on, and LabVIEW loads a VI's libraries in no fixed order, so VIs calling it directly were
+  broken whenever it came first. By the first call, `SPARK Open Brushless.vi` has initialized the
+  HAL (`HAL_Init.vi`); a call before that returns REV's `kHALError` (4), and `c REV Lib Error From
+  Code.vi` says why. Before `REVLibDriver`, `FRC_REVLibLV` loads `REVLibWpi` and, on desktops,
+  `spark_flex_sim` (REV's simulated SPARK firmware, pinned as `REVLib-simlibs`), which REVLib loads
+  by name while it runs: Windows doesn't find them in the add-on's folder that way, and REVLib then
+  failed with error 1097, or aborted LabVIEW. A function `REVLibDriver` doesn't have returns
+  `kNotImplemented` (3). [`scripts/rev_wrappers.py`](scripts/rev_wrappers.py) generates the
+  forwarding functions from the pinned REV headers; with `--check` (in CI) it also checks that every
+  REVlib VI calls REV through `FRC_REVLibLV`.
+- `wpilib-labview-win-arm64.zip` has no REV libraries, so REVlib's calls return an error there.
 - The CTRELib VIs call `CTRE_PhoenixTools`, Phoenix 6's C API. Only the robot talks to CAN devices,
   so only it gets CTRE's hardware build. The desktop archives have the simulation build
   (`CTRE_PhoenixTools_Sim`) under that name, with the device simulation libraries it loads, as

@@ -1,6 +1,7 @@
 # Builds the native shim libraries that the add-ons' VIs call:
 #   FRC_NetworkTablesLV  (wpilib add-on)  NetworkTables, MrcLib, and data log wrappers
-#   FRC_REVLibLV         (REVlib add-on)  SPARK configuration parameter wrappers
+#   FRC_REVLibLV         (REVlib add-on)  REV's C API, loaded when first called, and SPARK
+#                                         configuration parameter wrappers
 #   FRC_CTRELibLV        (CTRELib add-on) Phoenix 6 property node wrappers
 #
 # Configure with -DDEPS=build/deps/<platform>, filled by
@@ -80,16 +81,10 @@ if(WIN32)
 endif()
 
 lv_shim(FRC_REVLibLV FRC_REVLibLV REVlib
-        FRC_REVLibLV/REVCanSparkPropertyWrappers.cpp)
+        FRC_REVLibLV/REVCanSparkPropertyWrappers.cpp FRC_REVLibLV/REVLibLoader.cpp)
 target_include_directories(FRC_REVLibLV PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/FRC_REVLibLV/include")
-find_dep(REVLIBDRIVER REVLibDriver)
-if(REVLIBDRIVER)
-  target_link_libraries(FRC_REVLibLV PRIVATE "${REVLIBDRIVER}")
-elseif(NOT (MSVC AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64"))
-  # Only Windows arm64 builds without REV, whose libraries don't exist there; the source
-  # compiles to stubs that return kNotImplemented
-  message(FATAL_ERROR "REVLibDriver is missing from ${DEPS}/lib")
-endif()
+# Loads REVLibDriver when it's first called (REVLibLoader.cpp), so it links to nothing of REV's
+target_link_libraries(FRC_REVLibLV PRIVATE ${CMAKE_DL_LIBS})
 
 # Loads CTRE_PhoenixTools at run time from its own folder, so it links to nothing of CTRE's; it
 # uses REV's headers for the SPARK property IDs that CTRELib's property nodes share
