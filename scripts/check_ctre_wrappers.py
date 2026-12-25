@@ -145,8 +145,6 @@ def shim_declarations():
     phoenix6's (name -> (return type, [argument types])), its plain C structures, and what of it
     can't be read."""
     src = re.sub(r"//[^\n]*", "", SHIM_SOURCE.read_text(encoding="utf-8"))
-    # Windows arm64's stubs, which take void pointers and call nothing
-    src = re.sub(r"#if defined\(_WIN32\) && defined\(_M_ARM64\)\n.*?\n#else\n", "", src, flags=re.S)
     names = set(re.findall(r"^struct (\w+) \{", src, re.M))
     structs, unread = {}, {}
     for name, body in re.findall(r"^struct (\w+) \{\n(.*?)\n\};", src, re.M | re.S):

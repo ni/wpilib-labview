@@ -49,66 +49,6 @@ extern "C" uintptr_t LV_CTREStackCallback(void) {
 }
 
 
-#if defined(_WIN32) && defined(_M_ARM64)
-
-// CTRE doesn't publish Phoenix 6 for Windows arm64
-
-extern "C" int32 LV_CTREPhoenixOpen(const char *network, uint32_t deviceHash, uintptr_t *session) {
-	(void)network;
-	(void)deviceHash;
-	if(session)
-		*session = 0;
-	return mgNotSupported;
-}
-
-extern "C" int32 LV_CTREPhoenixClose(uintptr_t session) {
-	(void)session;
-	return mgNotSupported;
-}
-
-extern "C" int32 LV_CTREPhoenixSetAttribute(void *hdl, int32 id, void *ptr) {
-	(void)hdl;
-	(void)id;
-	(void)ptr;
-	return mgNotSupported;
-}
-
-extern "C" int32 LV_CTREPhoenixGetAttribute(void *hdl, int32 id, void *ptr) {
-	(void)hdl;
-	(void)id;
-	(void)ptr;
-	return mgNotSupported;
-}
-
-extern "C" int32 LV_CTREGetSignal(uint32_t count, const void *signals, void *values, const char *network,
-		uint8_t waitForUpdate, double timeoutSeconds) {
-	(void)count;
-	(void)signals;
-	(void)values;
-	(void)network;
-	(void)waitForUpdate;
-	(void)timeoutSeconds;
-	return FEATURE_NOT_SUPPORTED;
-}
-
-extern "C" int32 LV_CTRESetUpdateFrequencyForAll(int32 context, const void *signals, uint32_t count,
-		double frequencyHz, double timeoutSeconds) {
-	(void)context;
-	(void)signals;
-	(void)count;
-	(void)frequencyHz;
-	(void)timeoutSeconds;
-	return FEATURE_NOT_SUPPORTED;
-}
-
-extern "C" int32 LV_CTRECopyString(const char *src, uint8_t *dst, intptr_t size) {
-	(void)src;
-	for(intptr_t i = 0; dst && i < size; i++)
-		dst[i] = 0;
-	return 0;
-}
-
-#else
 
 #include <math.h>
 #include <stddef.h>
@@ -1100,6 +1040,4 @@ extern "C" int32 LV_CTREPhoenixGetAttribute(CTREDevice *hdl, int32 id, void *ptr
 
 #if defined(_WIN32) && !defined(_WIN64)
 #pragma pack(pop)
-#endif
-
 #endif

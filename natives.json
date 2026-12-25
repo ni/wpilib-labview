@@ -354,6 +354,10 @@
           "url": "https://files.pythonhosted.org/packages/a8/c8/76d5ca5e28653ae3ea8a05d81639db8579225aa0061f926b5a190c8273a6/phoenix6-27.0.0b1-cp312-abi3-win_amd64.whl",
           "sha256": "8cb44b853444fccbf5a6dfda4a754ff815b9cda26cb9f4844f28fc767465f11e"
         },
+        "windowsarm64": {
+          "url": "https://files.pythonhosted.org/packages/d9/97/8c1f5dbdbbc5133c151a51a4300394dc2cdb63a2e455099b70261533b3fb/phoenix6-27.0.0b1-cp312-abi3-win_arm64.whl",
+          "sha256": "c3a83556fef593f7da6be30da358a3cc36f4c596ad42f6f10fb011fa43aa0f6b"
+        },
         "linuxx86-64": {
           "url": "https://files.pythonhosted.org/packages/9f/30/0eac652bfb2163eb6547c90da8d8c3f2645372ad2ab2cb97f1454196896b/phoenix6-27.0.0b1-cp312-abi3-manylinux_2_39_x86_64.whl",
           "sha256": "060430c2ff513ceb020dd737548325b02c3427e7b398706032f3e58b58f26424"
