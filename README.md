@@ -131,7 +131,6 @@ Notes:
   `kNotImplemented` (3). [`scripts/rev_wrappers.py`](scripts/rev_wrappers.py) generates the
   forwarding functions from the pinned REV headers; with `--check` (in CI) it also checks that every
   REVlib VI calls REV through `FRC_REVLibLV`.
-- `wpilib-labview-win-arm64.zip` has no REV libraries, so REVlib's calls return an error there.
 - The CTRELib VIs call `CTRE_PhoenixTools`, Phoenix 6's C API. Only the robot talks to CAN devices,
   so only it gets CTRE's hardware build. The desktop archives have the simulation build
   (`CTRE_PhoenixTools_Sim`) under that name, with the device simulation libraries it loads, as

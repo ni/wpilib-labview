@@ -25,26 +25,6 @@
 #include <rev/REVUtils.h>
 
 
-#if defined(_WIN32) && defined(_M_ARM64)
-
-typedef uInt64 REVMotorRef;
-
-extern "C" int32 LV_REVSparkSetAttribute(c_Spark_handle hdl, c_Spark_ConfigParameter id, void *ptr) {
-	(void)hdl;
-	(void)id;
-	(void)ptr;
-	return static_cast<int32>(rev::REVLibError::kNotImplemented);
-}
-
-extern "C" int32 LV_REVSparkGetAttribute(c_Spark_handle hdl, c_Spark_ConfigParameter id, void *ptr) {
-	(void)hdl;
-	(void)id;
-	(void)ptr;
-	return static_cast<int32>(rev::REVLibError::kNotImplemented);
-}
-
-#else
-
 extern "C"
 {
 struct private_parameter_table_entry_t {
@@ -792,8 +772,6 @@ extern "C" int32 LV_REVSparkGetAttribute(c_Spark_handle hdl, c_Spark_ConfigParam
 
 #if defined(_WIN32) && !defined(_WIN64)
 #pragma pack(pop)
-#endif
-
 #endif
 
 
