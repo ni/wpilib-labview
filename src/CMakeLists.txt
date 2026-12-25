@@ -85,6 +85,10 @@ lv_shim(FRC_REVLibLV FRC_REVLibLV REVlib
 target_include_directories(FRC_REVLibLV PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/FRC_REVLibLV/include")
 # Loads REVLibDriver when it's first called (REVLibLoader.cpp), so it links to nothing of REV's
 target_link_libraries(FRC_REVLibLV PRIVATE ${CMAKE_DL_LIBS})
+if(FRC_SYSTEMCORE)
+  # Real SPARKs: no simulated firmware to load
+  target_compile_definitions(FRC_REVLibLV PRIVATE FRC_SYSTEMCORE)
+endif()
 
 # Loads CTRE_PhoenixTools at run time from its own folder, so it links to nothing of CTRE's; it
 # uses REV's headers for the SPARK property IDs that CTRELib's property nodes share

@@ -1,6 +1,8 @@
 # Systemcore: WPILib's Systemcore cross-compiler (wpilib/systemcore-cross-debian image)
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
+# The robot rather than a Linux arm64 desktop (src/CMakeLists.txt)
+set(FRC_SYSTEMCORE ON)
 
 file(GLOB _gcc /usr/local/bin/aarch64-systemcore*-linux-gnu-gcc)
 if(NOT _gcc)
