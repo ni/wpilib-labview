@@ -127,7 +127,8 @@ Notes:
   Code.vi` says why. Before `REVLibDriver`, `FRC_REVLibLV` loads `REVLibWpi` and, on desktops,
   `spark_flex_sim` (REV's simulated SPARK firmware, pinned as `REVLib-simlibs`), which REVLib loads
   by name while it runs: Windows doesn't find them in the add-on's folder that way, and REVLib then
-  failed with error 1097, or aborted LabVIEW. A function `REVLibDriver` doesn't have returns
+  failed with error 1097, or aborted LabVIEW. REV doesn't build `spark_flex_sim` for Linux arm64,
+  so on that desktop REVlib's calls return an error. A function `REVLibDriver` doesn't have returns
   `kNotImplemented` (3). [`scripts/rev_wrappers.py`](scripts/rev_wrappers.py) generates the
   forwarding functions from the pinned REV headers; with `--check` (in CI) it also checks that every
   REVlib VI calls REV through `FRC_REVLibLV`.

@@ -9,7 +9,8 @@
  * Before REVLibDriver, this loads the libraries REVLibDriver loads by name while it runs:
  * REVLibWpi (c_REVLib_RunDaemon) and, on desktops, spark_flex_sim (REV's simulated SPARK firmware,
  * which c_Spark_Create loads). Windows doesn't find them in REVLibDriver's folder that way:
- * REVLib then dereferenced the null it got back, or aborted LabVIEW.
+ * REVLib then dereferenced the null it got back, or aborted LabVIEW. It aborts without the
+ * firmware anywhere, so on a desktop REV doesn't build it for (Linux arm64), REV isn't loaded.
  *
  * If REV's libraries can't be loaded, a function returns kHALError (the HAL isn't loaded) or
  * kError, c_REVLib_ErrorFromCode returns why, and the next call tries again. A function
@@ -83,7 +84,7 @@ std::wstring Folder() {
 	return folder.substr(0, folder.find_last_of(L'\\') + 1);
 }
 
-bool Exists(const char *name) {
+[[maybe_unused]] bool Exists(const char *name) {
 	return GetFileAttributesW((Folder() + Widen(name)).c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
@@ -111,7 +112,7 @@ std::string Folder() {
 	return slash == std::string::npos ? "" : path.substr(0, slash + 1);
 }
 
-bool Exists(const char *name) {
+[[maybe_unused]] bool Exists(const char *name) {
 	return access((Folder() + name).c_str(), F_OK) == 0;
 }
 
@@ -141,8 +142,19 @@ void *RevSymbol(const char *name, c_REVLib_ErrorCode *err) {
 	std::lock_guard<std::mutex> lock(loading);
 	if (!driver) {
 		std::string why;
-		// spark_flex_sim is only on desktops: REV doesn't build it for the robot
-		bool helpers = Load(kWpiDriver, &why) && (!Exists(kSimFirmware) || Load(kSimFirmware, &why));
+#ifdef FRC_SYSTEMCORE
+		// The robot has real SPARKs: REV doesn't build spark_flex_sim for it
+		bool helpers = Load(kWpiDriver, &why);
+#else
+		// A desktop simulates SPARKs, and c_Spark_Create aborts LabVIEW without spark_flex_sim, which REV
+		// doesn't build for every desktop (Linux arm64)
+		bool helpers = Load(kWpiDriver, &why);
+		if (helpers && !Exists(kSimFirmware)) {
+			why = std::string("REV doesn't simulate SPARKs on this platform: no ") + kSimFirmware;
+			helpers = false;
+		}
+		helpers = helpers && Load(kSimFirmware, &why);
+#endif
 		driver = helpers ? Load(kDriver, &why) : nullptr;
 		if (!driver) {
 			bool hal = HalLoaded();
@@ -168,9 +180,10 @@ void RevSetStatus(c_REVLib_ErrorCode *status, c_REVLib_ErrorCode err) {
 		*status = err;
 }
 
-// What c_REVLib_ErrorFromCode returns when it can't be called
+// What c_REVLib_ErrorFromCode returns when it can't be called: a copy per thread, which stays valid
+// while the caller copies it
 const char *RevFailureMessage(c_REVLib_ErrorCode) {
-	static std::string message;
+	thread_local std::string message;
 	std::lock_guard<std::mutex> lock(loading);
 	message = failure.empty() ? "REVLibDriver doesn't have c_REVLib_ErrorFromCode" : failure;
 	return message.c_str();
