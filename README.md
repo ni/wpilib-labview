@@ -124,8 +124,7 @@ Notes:
   so only it gets CTRE's hardware build. The desktop archives have the simulation build
   (`CTRE_PhoenixTools_Sim`) under that name, with the device simulation libraries it loads, as
   CTRE's Python package uses on a desktop. Those need glibc 2.38 or later on Linux (Ubuntu 24.04, for
-  one) and macOS 15 or later. There's no Windows arm64 build, so
-  `wpilib-labview-win-arm64.zip` has no CTRE library.
+  one) and macOS 15 or later.
 
 ## Not done yet
 
