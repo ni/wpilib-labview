@@ -279,8 +279,8 @@ static int32 ReadSignals(const CTREDevice *dev, uint32_t n, const uint32_t *spns
 	int status = api.getSignals(n, in, out, false, 0);
 	for(uint32_t i = 0; i < n; i++) {
 		values[i] = out[i].outValue;
-		if(status == 0 && out[i].error != 0)
-			status = out[i].error; // the call succeeded, but a signal didn't
+		if(status >= 0 && out[i].error < 0)
+			status = out[i].error; // the call worked (perhaps with a warning), but a signal failed
 	}
 	return CTREError(status);
 }
