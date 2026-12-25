@@ -84,8 +84,9 @@ C_TYPES = {"int": "c_int", "int32": "c_int32", "int32_t": "c_int32", "uint32": "
            "uInt8": "c_uint8", "int64_t": "c_int64", "uint64_t": "c_uint64", "double": "c_double",
            "float": "c_float", "bool": "c_bool", "char": "c_char", "size_t": "c_size_t", "uintptr_t": "c_size_t",
            "intptr_t": "c_ssize_t", "void": "None", "LStrHandle": "LStrHandle"}
-# CTRE functions the shim looks up that phoenix6 doesn't declare, so they can't be compared
-SHIM_UNDECLARED = {"c_ctre_phoenix6_get_signal_simplified"}
+# CTRE functions the shim looks up that phoenix6 doesn't declare, so they can't be compared (none: a
+# function phoenix6 doesn't declare can disappear from CTRE's library unnoticed)
+SHIM_UNDECLARED = set()
 UNCHECKED = "unchecked"
 
 
@@ -165,11 +166,13 @@ def shim_declarations():
     typedefs = {n: prototype(r, p) for r, n, p in re.findall(r"typedef ([\w\s*]+?)\s*\(\*(\w+)\)\(([^)]*)\);", src)}
     fields = re.search(r"struct CTREApi \{(.*?)\};", src, re.S)[1]
     api = {f: t for t, f in re.findall(r"^\s*(\w+)\s+(\w+);", fields, re.M)}
-    lookups = re.findall(r'\bSymbol\s*\(\s*lib\s*,\s*"(\w+)"\s*,\s*a\.(\w+)\s*\)', src)
+    # Symbol(lib, "name", a.field), or need("name", a.field) for the functions the property nodes need
+    lookups = re.findall(r'\b(?:Symbol\s*\(\s*lib\s*,|need\s*\()\s*"(\w+)"\s*,\s*a\.(\w+)\s*\)', src)
     looked_up = {s: typedefs[api[f]] for s, f in lookups}
     problems = []
-    if len(lookups) != len(re.findall(r"\bSymbol\s*\(\s*lib\b", src)):
-        problems.append('a Symbol(lib, ...) lookup isn\'t Symbol(lib, "name", a.field), so it can\'t be checked')
+    calls = re.findall(r"\bSymbol\s*\(\s*lib\b[^)]*\)|\bneed\s*\([^)]*\)", src)
+    if len(lookups) != len([c for c in calls if not re.fullmatch(r"Symbol\s*\(\s*lib\s*,\s*name\s*,\s*fn\s*\)", c)]):
+        problems.append('a lookup isn\'t Symbol(lib, "name", a.field) or need("name", a.field), so it can\'t be checked')
     used = {m for decl in [*exports.values(), *looked_up.values()] for t in [decl[0], *decl[1]]
             for m in re.findall(r"\w+", t) if m in names}
     for name in sorted(used - set(structs) - OPAQUE):
