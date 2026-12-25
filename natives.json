@@ -246,7 +246,7 @@
       "repository": "rev",
       "group": "com.revrobotics.frc",
       "name": "REVLib-driver",
-      "version": "2027.0.0-alpha-9",
+      "version": "2027.0.0-beta-1",
       "platforms": [
         "linuxsystemcore",
         "windowsx86-64",
@@ -256,12 +256,12 @@
       ],
       "headers": true,
       "sha256": {
-        "linuxsystemcore": "47e24fbf6edaa3c198dc2a1fa0022fdaba8c1f664f5a31c4f2bb56e62b573c5b",
-        "windowsx86-64": "ae3b1b7fa707873205fc71046d868022fe4da6d8439de4a721dddb8a7e8ee91c",
-        "linuxx86-64": "c7aa5b8ac2dc8e04394e6941fc6e8cc1482af21a232054e7702e3c88c322dd71",
-        "linuxarm64": "9bb82ace1b57094e82f934b14dc3b9df047eb9799345fda7f215239deb9b2c20",
-        "osxuniversal": "0bf0e1802006a0ce5efef0e7907009b3ccc7f6de39e2809999c0db324b897e1b",
-        "headers": "d8f10a36d68721d7f4b11555536ead8e958a9d41d963bd1d9b7d38e056dc4c16"
+        "linuxsystemcore": "d11b1dd7eedc748ae8a5bd8895a969ca3f28923a07c33247f8504a1742f77066",
+        "windowsx86-64": "1b7bb1b5c3855bb3c2b81eb5bab5a330527581c64bd5eb6f687e2fb91aec5cda",
+        "linuxx86-64": "5e9e980699990f781babf66fede507965e83e0f0e7769500467e76524b02baec",
+        "linuxarm64": "01a20e80915e0fda361fe411d79e6a88b5e0e32215c4f2defc75ae022330d48a",
+        "osxuniversal": "ed8aa2d7dd6388225485d89b2e08577f346b48afd9b30f05e5604bf5b7679487",
+        "headers": "608d3b5836be0d9e692df53e17b830b2244f5bf0edf0e3809f73557f651fe126"
       }
     },
     {
@@ -269,12 +269,12 @@
       "repository": "rev",
       "group": "com.revrobotics.frc",
       "name": "REVLib-cpp",
-      "version": "2027.0.0-alpha-9",
+      "version": "2027.0.0-beta-1",
       "comment": "Headers only, for building FRC_REVLibLV",
       "platforms": [],
       "headers": true,
       "sha256": {
-        "headers": "e58cc4dce1418af88b7b7424f8b9f862482fc873b3de6eed27c4678428d2d081"
+        "headers": "cce07d96cfc480d5bf56fe587c02fa44f63943667c353e733548cf74c6284457"
       }
     },
     {
@@ -282,7 +282,7 @@
       "repository": "rev",
       "group": "com.revrobotics.frc",
       "name": "RevLibBackendDriver",
-      "version": "2027.0.0-alpha-9",
+      "version": "2027.0.0-beta-1",
       "platforms": [
         "linuxsystemcore",
         "windowsx86-64",
@@ -292,7 +292,7 @@
       ],
       "sha256": {
         "linuxsystemcore": "7b3468cec37f8b9a85ffb136967859b5c2b09c965be7092c11dca0d6c2df7a73",
-        "windowsx86-64": "b8de2d9e66fb1a039515d30bf24c3b89280f7b5af1756ebc512ea94b0d743228",
+        "windowsx86-64": "8db52964dc97592daa9899955bc53f82d4a852c3dff0bb80d4c6e0c0f7d39cfb",
         "linuxx86-64": "2842b183374846fa57d6837ecf5a6f278a7d65bead7ddc225f954e490099ea1b",
         "linuxarm64": "68dc6f1c7bfd7dbaa57f61e47fd7fa58b896690dbc91d236e9a24c61616aba5f",
         "osxuniversal": "f8f600650cffac6a9d35be915687d94f983ea85724ed3f303a9916087da65211"
@@ -303,7 +303,7 @@
       "repository": "rev",
       "group": "com.revrobotics.frc",
       "name": "RevLibWpiBackendDriver",
-      "version": "2027.0.0-alpha-9",
+      "version": "2027.0.0-beta-1",
       "platforms": [
         "linuxsystemcore",
         "windowsx86-64",
@@ -312,11 +312,29 @@
         "osxuniversal"
       ],
       "sha256": {
-        "linuxsystemcore": "941203cc4473e490bdcec00dbac13ac1fb4aab0037d013ca95af664a5880472f",
-        "windowsx86-64": "3747e9a060e7717864f48e10a2e23e5f35fba0fb06023b53ac28baf5a1ec8778",
-        "linuxx86-64": "895f5ba053baec29555485763d6128c2f9a502ed374d8ba857c5bad8e4689ea4",
-        "linuxarm64": "45e0aa1a322f06e6880d5736f892468b5d83c57535224ff2d95dda6feb2a08f9",
-        "osxuniversal": "7c5c9b4a9847fd42eba3aa48d60f4860cd2661ecb69aab5de7fee09a368ce072"
+        "linuxsystemcore": "fa08527223aa99b2858214e8b5e287b6e5dafa654100baa6766431ccd49fc706",
+        "windowsx86-64": "dae5e3f5d3a94083b450070a4fd82dd4e75bb5365bd21982081a3dc94c383999",
+        "linuxx86-64": "94a0e40f298956781b430cad7128e6b8f774507fed7ca16a4b9f1092705d6e49",
+        "linuxarm64": "692f63f3eea04317d3f5f87b46a2093a8d208922f279ad0f36bfabfa5075d5f3",
+        "osxuniversal": "5ff41e7f15e464e4c6f2fdd48a36eb7f97ba0e74d48b5820c20a60d1157f6d19"
+      }
+    },
+    {
+      "addon": "REVlib",
+      "repository": "rev",
+      "group": "com.revrobotics.frc",
+      "name": "REVLib-simlibs",
+      "version": "2027.0.0-beta-1",
+      "comment": "The simulated SPARK firmware REVLibDriver loads on desktops (FRC_REVLibLV loads it first, as REVLib looks for it by name); REV builds it for these platforms only",
+      "platforms": [
+        "windowsx86-64",
+        "linuxx86-64",
+        "osxuniversal"
+      ],
+      "sha256": {
+        "windowsx86-64": "8a67f6aaece995f40dd5023b1918331557dcff3fb11a0f7717fe2b4a1e5ac573",
+        "linuxx86-64": "94725ed73722164b47d6ea2c2536bf337364fa2690021ccbbc93a59f33a158a4",
+        "osxuniversal": "cb25b629496a84374a692c70845af164fd2ffae34ee8aef6a0d9fa0cba561122"
       }
     }
   ],

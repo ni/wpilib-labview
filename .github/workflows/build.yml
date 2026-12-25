@@ -73,7 +73,9 @@ jobs:
           echo "Version $version${tag:+, released as $tag}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # CTRELib's calls into CTRE's C API against the pinned Phoenix 6 (scripts/check_ctre_wrappers.py):
-  # a call that doesn't match hangs or crashes LabVIEW, so the archives aren't built without it
+  # a call that doesn't match hangs or crashes LabVIEW, so the archives aren't built without it.
+  # REVlib's calls into REV go through FRC_REVLibLV, whose forwarding functions scripts/rev_wrappers.py
+  # generates from the pinned REV headers: it checks they're up to date and every VI uses them.
   ctre-calls:
     name: CTRELib C API calls
     runs-on: ubuntu-latest
@@ -88,6 +90,8 @@ jobs:
         run: python scripts/check_ctre_wrappers.py
       - name: Check the tests' getter list
         run: python scripts/ctre_test_getters.py --check
+      - name: Check REVlib's calls into REV
+        run: python scripts/rev_wrappers.py --check
 
   # The shim libraries (src/), built like WPILib builds its own native code: Linux in WPILib's
   # containers (docker/wpilib-*), Windows and macOS on their runners
