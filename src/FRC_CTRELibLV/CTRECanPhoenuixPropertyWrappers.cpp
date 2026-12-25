@@ -28,7 +28,7 @@
 //
 // Properties that are Phoenix 6 configs are read with c_ctre_phoenix6_get_configs and written with
 // c_ctre_phoenix6_set_configs, serialized as the type CTRE uses for the SPN (ctre_config_types.h);
-// the others are status signals, read with c_ctre_phoenix6_get_signal_simplified. A property with no
+// the others are status signals, read with c_ctre_phoenix6_get_signal. A property with no
 // Phoenix 6 equivalent returns mgNotSupported.
 
 
@@ -130,9 +130,6 @@ static_assert(sizeof(paramInfo) / sizeof(paramInfo[0]) == kDetachedEncoderDevice
 		"paramInfo needs one entry per property ID up to kDetachedEncoderDeviceID");
 
 // Phoenix 6's C API (ctre/phoenix6/networking/interfaces in CTRE's tools headers)
-typedef int (*GetSignalFn)(const char *network, int bWaitForUpdate, double timeoutSeconds, uint32_t num_signals,
-		const uint32_t *device_hashes, const uint32_t *spns, double *values, double *hwTimestampSeconds,
-		double *swTimestampSeconds, double *ecuTimestampSeconds);
 typedef int (*GetConfigsFn)(int context, const char *network, int deviceHash, double timeoutSeconds, char **str,
 		bool useDid);
 typedef int (*SetConfigsFn)(int context, const char *network, int deviceHash, double timeoutSeconds,
@@ -145,7 +142,9 @@ typedef int (*DeserializeIntFn)(int spn, const char *str, uint32_t strlen, int *
 typedef int (*DeserializeBoolFn)(int spn, const char *str, uint32_t strlen, bool *val);
 typedef int (*FreeMemoryFn)(char *str);
 typedef int (*RequestFollowerFn)(const char *canbus, uint32_t ecuEncoding, double updateFrequency, int LeaderID,
-		int MotorAlignment);
+		int MotorAlignment, bool EnableDynamicStatorCurrentLimit, bool EnableDynamicSupplyCurrentLimit,
+		bool StatorCurrentLimitEnable, bool SupplyCurrentLimitEnable, double StatorCurrentLimit,
+		double SupplyCurrentLimit, double SupplyCurrentLowerLimit, double SupplyCurrentLowerTime);
 
 // c_ctre_phoenix6_get_signal's signal and result (SignalValues and ReturnValues in phoenix6's
 // phoenix_native.py, whose field names these use apart from case: check_ctre_wrappers.py compares them)
@@ -199,7 +198,6 @@ struct LVNetworkSignal {
 
 struct CTREApi {
 	bool loaded;
-	GetSignalFn getSignal;
 	GetSignalsFn getSignals;
 	SetUpdateFrequencyForAllFn setUpdateFrequencyForAll;
 	GetConfigsFn getConfigs;
@@ -270,25 +268,33 @@ static const CTREApi &Api() {
 	static const CTREApi api = [] {
 		CTREApi a = {};
 		void *lib = LoadCTRE();
-		a.loaded = lib && Symbol(lib, "c_ctre_phoenix6_get_signal_simplified", a.getSignal) &&
-				Symbol(lib, "c_ctre_phoenix6_get_configs", a.getConfigs) &&
-				Symbol(lib, "c_ctre_phoenix6_set_configs", a.setConfigs) &&
-				Symbol(lib, "c_ctre_phoenix6_serialize_double", a.serializeDouble) &&
-				Symbol(lib, "c_ctre_phoenix6_serialize_int", a.serializeInt) &&
-				Symbol(lib, "c_ctre_phoenix6_serialize_bool", a.serializeBool) &&
-				Symbol(lib, "c_ctre_phoenix6_deserialize_double", a.deserializeDouble) &&
-				Symbol(lib, "c_ctre_phoenix6_deserialize_int", a.deserializeInt) &&
-				Symbol(lib, "c_ctre_phoenix6_deserialize_bool", a.deserializeBool) &&
-				Symbol(lib, "c_ctre_phoenix6_free_memory", a.freeMemory) &&
-				Symbol(lib, "c_ctre_phoenix6_RequestControlFollower", a.requestFollower);
-		// LV_CTREGetSignal and LV_CTRESetUpdateFrequencyForAll check their own, so a CTRE without one of
-		// them doesn't stop the property nodes, nor the other
+		const char *missing = NULL;
+		auto need = [&](const char *name, auto &fn) {
+			if(!missing && !Symbol(lib, name, fn))
+				missing = name;
+		};
 		if(lib) {
+			need("c_ctre_phoenix6_get_signal", a.getSignals);
+			need("c_ctre_phoenix6_get_configs", a.getConfigs);
+			need("c_ctre_phoenix6_set_configs", a.setConfigs);
+			need("c_ctre_phoenix6_serialize_double", a.serializeDouble);
+			need("c_ctre_phoenix6_serialize_int", a.serializeInt);
+			need("c_ctre_phoenix6_serialize_bool", a.serializeBool);
+			need("c_ctre_phoenix6_deserialize_double", a.deserializeDouble);
+			need("c_ctre_phoenix6_deserialize_int", a.deserializeInt);
+			need("c_ctre_phoenix6_deserialize_bool", a.deserializeBool);
+			need("c_ctre_phoenix6_free_memory", a.freeMemory);
+			need("c_ctre_phoenix6_RequestControlFollower", a.requestFollower);
+			a.loaded = !missing;
+			// LV_CTREGetSignal and LV_CTRESetUpdateFrequencyForAll check their own, so a CTRE without
+			// what the property nodes need doesn't stop them
 			Symbol(lib, "c_ctre_phoenix6_get_signal", a.getSignals);
 			Symbol(lib, "c_ctre_phoenix6_SetUpdateFrequencyForAll", a.setUpdateFrequencyForAll);
 		}
-		if(!a.loaded)
+		if(!lib)
 			DbgPrintf("FRC_CTRELibLV: can't load %s next to this library", kCTRELibrary);
+		else if(missing)
+			DbgPrintf("FRC_CTRELibLV: %s has no %s", kCTRELibrary, missing);
 		return a;
 	}();
 	return api;
@@ -324,13 +330,19 @@ static int32 ReadSignals(const CTREDevice *dev, uint32_t n, const uint32_t *spns
 	const CTREApi &api = Api();
 	if(!api.loaded)
 		return fNotFound;
-	uint32_t hashes[16];
-	double hw[16], sw[16], ecu[16];
 	if(n > 16)
 		return mgArgErr;
+	CTRESignal in[16];
+	CTRESignalValue out[16] = {};
 	for(uint32_t i = 0; i < n; i++)
-		hashes[i] = dev->hash;
-	return CTREError(api.getSignal(dev->network, 0, 0, n, hashes, spns, values, hw, sw, ecu));
+		in[i] = {dev->network, dev->hash, spns[i]};
+	int status = api.getSignals(n, in, out, false, 0);
+	for(uint32_t i = 0; i < n; i++) {
+		values[i] = out[i].outValue;
+		if(status == 0 && out[i].error != 0)
+			status = out[i].error; // the call succeeded, but a signal didn't
+	}
+	return CTREError(status);
 }
 
 // The device's configs, fetched once per property read: each get_configs waits for the device, so a
@@ -674,9 +686,10 @@ extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr
 				const CTREApi &api = Api();
 				if(!api.loaded)
 					return fNotFound;
-				// c_ctre_phoenix6_RequestControlFollower(): MotorAlignment 0 is Aligned, 1 Opposed
+				// c_ctre_phoenix6_RequestControlFollower(): MotorAlignment 0 is Aligned, 1 Opposed; then the FD
+				// current limits as CTRE's FDCurrentLimitsParams defaults them (dynamic limits off)
 				revErr = CTREError(api.requestFollower(hdl->network, hdl->hash, kFollowerUpdateHz,
-						static_cast<int>(follow->leader), follow->invert ? 1 : 0));
+						static_cast<int>(follow->leader), follow->invert ? 1 : 0, false, false, true, true, 0, 0, 0, 0));
 				if(revErr == OK)
 					hdl->follow = *follow;
 			}

@@ -324,8 +324,8 @@
     {
       "addon": "CTRELib",
       "name": "phoenix6",
-      "version": "26.70.0a2",
-      "comment": "CTRE Phoenix 6 for WPILib 2027 alpha-7/8 (wpilibsuite/SystemcoreTesting). The VIs call CTRE_PhoenixTools' C API. Only Systemcore talks to CAN devices, so it gets the hardware build; the desktops get the simulation build under that name, with the device libraries it loads",
+      "version": "27.0.0b1",
+      "comment": "CTRE Phoenix 6 for WPILib 2027.1-1 (wpilibsuite/SystemcoreTesting). The VIs call CTRE_PhoenixTools' C API. Only Systemcore talks to CAN devices, so it gets the hardware build; the desktops get the simulation build under that name, with the device libraries it loads",
       "libraries": {
         "CTRE_PhoenixTools": "CTRE_PhoenixTools_Sim",
         "CTRE_SimTalonSRX": "CTRE_SimTalonSRX",
@@ -335,6 +335,7 @@
         "CTRE_SimProTalonFXS": "CTRE_SimProTalonFXS",
         "CTRE_SimProCANcoder": "CTRE_SimProCANcoder",
         "CTRE_SimProPigeon2": "CTRE_SimProPigeon2",
+        "CTRE_SimProPigeon3": "CTRE_SimProPigeon3",
         "CTRE_SimProCANrange": "CTRE_SimProCANrange",
         "CTRE_SimProCANdi": "CTRE_SimProCANdi",
         "CTRE_SimProCANdle": "CTRE_SimProCANdle"
@@ -346,24 +347,24 @@
       },
       "files": {
         "linuxsystemcore": {
-          "url": "https://wpilib.jfrog.io/artifactory/api/pypi/wpilib-python-release-2027/phoenix6/26.70.0a2/phoenix6-26.70.0a2-cp311-abi3-linux_systemcore.whl",
-          "sha256": "ef163cec0358965d3857de2b05e907f76acdcea193bf230fc3b3e391873322e3"
+          "url": "https://wpilib.jfrog.io/artifactory/api/pypi/wpilib-python-release-2027/phoenix6/27.0.0b1/phoenix6-27.0.0b1-cp312-abi3-linux_systemcore.whl",
+          "sha256": "712a512412b5ebcba3c8e7591c24e203533e36a12060ecd2a9e896d4a7dbbb9d"
         },
         "windowsx86-64": {
-          "url": "https://files.pythonhosted.org/packages/38/f5/568919b1771a89e0ac2d769beb4a559129a6f89af74e421648bc2554d71b/phoenix6-26.70.0a2-cp311-abi3-win_amd64.whl",
-          "sha256": "cf4c24100cbb8eb27c814de62ec276404442c8fbd4d4479acf6b3e0b67f186ef"
+          "url": "https://files.pythonhosted.org/packages/a8/c8/76d5ca5e28653ae3ea8a05d81639db8579225aa0061f926b5a190c8273a6/phoenix6-27.0.0b1-cp312-abi3-win_amd64.whl",
+          "sha256": "8cb44b853444fccbf5a6dfda4a754ff815b9cda26cb9f4844f28fc767465f11e"
         },
         "linuxx86-64": {
-          "url": "https://files.pythonhosted.org/packages/c7/d3/783fd6901f347bf5e95d19a9f0a0685438b30a13165f96ecdde21bb4c75f/phoenix6-26.70.0a2-cp311-abi3-manylinux_2_35_x86_64.whl",
-          "sha256": "534487ccecea4e32004e4c3f18c26a3f94124ce03fecaefc69cd05012c255a73"
+          "url": "https://files.pythonhosted.org/packages/9f/30/0eac652bfb2163eb6547c90da8d8c3f2645372ad2ab2cb97f1454196896b/phoenix6-27.0.0b1-cp312-abi3-manylinux_2_39_x86_64.whl",
+          "sha256": "060430c2ff513ceb020dd737548325b02c3427e7b398706032f3e58b58f26424"
         },
         "linuxarm64": {
-          "url": "https://files.pythonhosted.org/packages/9f/a0/88a9911fdc939e54d2f4bf851593cdbe1c43f66c9721199bc38532638e89/phoenix6-26.70.0a2-cp311-abi3-manylinux_2_35_aarch64.whl",
-          "sha256": "aa35c677f6106fa6c6f9afe8cca921f14ccbe9ad85ca5a7836403f7599de6f31"
+          "url": "https://files.pythonhosted.org/packages/b1/dc/8dad2fbeaaa0ee186d74402467cae19ec0c672c49f5bcb201d593faf7104/phoenix6-27.0.0b1-cp312-abi3-manylinux_2_39_aarch64.whl",
+          "sha256": "66d53dcc0470b52eae33a02f6ad8f2dcef16c6b4c2a9484b09e659a5c8ce0c6c"
         },
         "osxuniversal": {
-          "url": "https://files.pythonhosted.org/packages/10/46/2c46a6aef7137388e1835dcb447c173cbbaaa43cfd36693ba16d93e8a74f/phoenix6-26.70.0a2-cp311-abi3-macosx_13_0_universal2.whl",
-          "sha256": "ae6098b919ee507619d2ef9ac4df9c091e33f824850463de73f7cc54a2695585"
+          "url": "https://files.pythonhosted.org/packages/82/42/3af56d2ee69a73163eb5620fefe0c572285fee29e169dd44417fa129b9d2/phoenix6-27.0.0b1-cp312-abi3-macosx_13_0_universal2.whl",
+          "sha256": "0c00832a5d7b95af80231c91c9df7ed233c5eb761a5a1ebcf20dfdd5bc8cb9d1"
         }
       },
       "notices": {
