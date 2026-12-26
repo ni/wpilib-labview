@@ -21,9 +21,10 @@
 // in CTRE_PhoenixTools, which this loads from its own folder: the add-on's resource folder, where the
 // CTRELib VIs load it from too.
 //
-// A VI opens a device with LV_CTREPhoenixOpen (the CAN bus name and the device hash from
-// c_ctre_phoenix6_encode_device, as in DeviceReference.ctl) and registers the session it returns as
-// the property node's refnum. LabVIEW passes that session to LV_CTREPhoenixGetAttribute and
+// A device's open VI (TalonFX_open.vi, ...) opens a session with LV_CTREPhoenixOpen (the CAN bus name,
+// the device hash from c_ctre_phoenix6_encode_device and the device's name) and registers it as the
+// CTREPhoenix refnum it returns, which every CTRELib VI and property node takes. The VIs get the device
+// back with LV_CTREPhoenixDevice; LabVIEW passes the session to LV_CTREPhoenixGetAttribute and
 // LV_CTREPhoenixSetAttribute; LV_CTREPhoenixClose frees it.
 //
 // Properties that are Phoenix 6 configs are read with c_ctre_phoenix6_get_configs and written with
@@ -52,6 +53,7 @@ extern "C" uintptr_t LV_CTREStackCallback(void) {
 
 #include <math.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
@@ -245,6 +247,7 @@ struct CTREDevice {
 	char network[64];
 	uint32_t hash;
 	followType follow; // the last FollowerModeInfo set, since a device can't report its leader
+	char name[128]; // the device's name in the VIs' error messages, such as "talon fx (rio)"
 };
 
 // CTRE status codes: negative is an error, positive a warning
@@ -485,7 +488,7 @@ struct Compound {
 
 extern "C" {
 
-extern "C" int32 LV_CTREPhoenixOpen(const char *network, uint32_t deviceHash, uintptr_t *session) {
+extern "C" int32 LV_CTREPhoenixOpen(const char *network, uint32_t deviceHash, const char *name, uintptr_t *session) {
 	if(!session)
 		return mgArgErr;
 	*session = 0;
@@ -498,8 +501,30 @@ extern "C" int32 LV_CTREPhoenixOpen(const char *network, uint32_t deviceHash, ui
 		return mFullErr;
 	strcpy(dev->network, network);
 	dev->hash = deviceHash;
+	snprintf(dev->name, sizeof dev->name, "%s", name ? name : "");
 	*session = reinterpret_cast<uintptr_t>(dev);
 	return mgNoErr;
+}
+
+static MgErr SetLVString(LStrHandle str, const char *text) {
+	size_t len = strlen(text);
+	MgErr err = DSSetHandleSize(str, sizeof(int32) + len);
+	if(err)
+		return err;
+	(*str)->cnt = static_cast<int32>(len);
+	memcpy((*str)->str, text, len);
+	return mgNoErr;
+}
+
+// The device a CTREPhoenix refnum's session was opened for, as the VIs' DeviceReference cluster holds it:
+// the CAN bus name, the device hash from c_ctre_phoenix6_encode_device and the device's name.
+extern "C" int32 LV_CTREPhoenixDevice(uintptr_t session, LStrHandle network, uint32_t *deviceHash, LStrHandle name) {
+	const CTREDevice *dev = reinterpret_cast<const CTREDevice *>(session);
+	if(!dev || !network || !deviceHash || !name)
+		return mgArgErr;
+	*deviceHash = dev->hash;
+	MgErr err = SetLVString(network, dev->network);
+	return err ? err : SetLVString(name, dev->name);
 }
 
 extern "C" int32 LV_CTREPhoenixClose(uintptr_t session) {
