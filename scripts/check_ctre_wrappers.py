@@ -232,6 +232,8 @@ def check(declared, param, structs, is_return):
         return None
     if declared == "c_char_p" and kind == "c_string":
         return None
+    if declared == "LStrHandle":
+        return None if kind == "string_handle" else passed
     m = re.fullmatch(r"POINTER\((.+)\)", declared)
     if not m:
         # by value: a type this can't pass (c_long, a structure, ...) isn't one LabVIEW can either

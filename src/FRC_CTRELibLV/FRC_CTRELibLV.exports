@@ -3,6 +3,7 @@ LV_CTREPhoenixGetAttribute
 LV_CTREPhoenixSetAttribute
 LV_CTREPhoenixOpen
 LV_CTREPhoenixClose
+LV_CTREPhoenixDevice
 LV_CTREStackCallback
 LV_CTREGetSignal
 LV_CTRESetUpdateFrequencyForAll
