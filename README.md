@@ -63,7 +63,7 @@ The add-ons call two kinds of native libraries, neither of which is committed he
   [`src/`](src); see [Building](#building). `FRC_REVLibLV` backs REVlib's property nodes and passes
   on REVlib's calls into REV's C API (see below).
   `FRC_CTRELibLV` backs CTRELib's property nodes (the
-  `CTREPhoenix` class: open a refnum with `CTREPhoenix Open.vi`): it loads `CTRE_PhoenixTools` from
+  `CTREPhoenix` class: a device's open VI, such as `TalonFX_open.vi`, returns the refnum): it loads `CTRE_PhoenixTools` from
   the add-on and reads and writes Phoenix 6 configs and status signals, using the SPARK property IDs
   REVlib's property nodes have. It also passes on the CTRE calls whose structs hold the CAN bus name
   as a pointer, which a LabVIEW cluster can't: `c_ctre_phoenix6_get_signal` (for every getter VI)
