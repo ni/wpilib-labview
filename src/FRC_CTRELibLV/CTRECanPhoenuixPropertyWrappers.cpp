@@ -347,8 +347,10 @@ static int32 ReadSpn(const CTREDevice *dev, uint32_t spn, double *value, ConfigS
 }
 
 // A config; status signals are read-only. overrideIfDuplicate sends a value equal to the last one sent
-// again, which actions such as setting the sensor position need (CTRE's set_position does the same)
-static int32 WriteSpn(const CTREDevice *dev, uint32_t spn, double value, bool overrideIfDuplicate = false) {
+// again, which actions such as setting the sensor position need (CTRE's set_position does the same).
+// snap is the device's configs, fetched once for all the configs a property writes
+static int32 WriteSpn(const CTREDevice *dev, uint32_t spn, double value, ConfigSnapshot *snap,
+		bool overrideIfDuplicate = false) {
 	const CTREApi &api = Api();
 	if(!api.loaded)
 		return fNotFound;
@@ -358,9 +360,8 @@ static int32 WriteSpn(const CTREDevice *dev, uint32_t spn, double value, bool ov
 	if(!overrideIfDuplicate) {
 		// CTRE accepts and ignores a config this kind of device doesn't have, so check that it has this one,
 		// to report the property as not supported as a read does. Other errors are left to the write.
-		ConfigSnapshot snap;
 		double current;
-		if(ReadConfig(dev, spn, type, &current, &snap) == mgNotSupported)
+		if(ReadConfig(dev, spn, type, &current, snap) == mgNotSupported)
 			return mgNotSupported;
 	}
 	char *str = NULL;
@@ -448,12 +449,12 @@ static uint32_t HardLimitAutosetSpn(int32 id) {
 	return id == c_Spark_kHardLimitFwdEn ? CONFIG_FORWARD_LIMIT_AUTOSET_POS_ENABLE : CONFIG_REVERSE_LIMIT_AUTOSET_POS_ENABLE;
 }
 
-static int32 WriteHardLimitMode(const CTREDevice *dev, int32 id, uInt32 mode) {
+static int32 WriteHardLimitMode(const CTREDevice *dev, int32 id, uInt32 mode, ConfigSnapshot *snap) {
 	if(mode > 3)
 		return mgArgErr;
-	int32 err = WriteSpn(dev, paramInfo[id].spn, (mode & 1) ? 1 : 0);
+	int32 err = WriteSpn(dev, paramInfo[id].spn, (mode & 1) ? 1 : 0, snap);
 	if(err == OK)
-		err = WriteSpn(dev, HardLimitAutosetSpn(id), (mode & 2) ? 1 : 0);
+		err = WriteSpn(dev, HardLimitAutosetSpn(id), (mode & 2) ? 1 : 0, snap);
 	return err;
 }
 
@@ -614,7 +615,7 @@ extern "C" int32 LV_CTRECopyString(const char *src, uint8_t *dst, intptr_t size)
 
 extern "C" int32 LV_CTREPhoenixGetAttribute(CTREDevice *hdl, int32 id, void *ptr);
 
-extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr) {
+static int32 SetAttribute(CTREDevice *hdl, int32 id, void *ptr, ConfigSnapshot *snap) {
 	int32 revErr = OK;
 
 	if(!hdl || !ptr || id < 0) {
@@ -633,14 +634,14 @@ extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr
 			return mgNotSupported;
 		}
 		if(IsHardLimitMode(id))
-			return WriteHardLimitMode(hdl, id, *(uInt32*)ptr);
+			return WriteHardLimitMode(hdl, id, *(uInt32*)ptr, snap);
 		double value = FromLV(param.type, ptr);
 		if(id == c_Spark_kClosedLoopControlSensor) {
 			if(value != kLVMainEncoder)
 				return mgNotSupported;
 			value = kPhoenixRotorSensor;
 		}
-		revErr = WriteSpn(hdl, param.spn, value);
+		revErr = WriteSpn(hdl, param.spn, value, snap);
 		DbgPrintf("SET spn %u %f", param.spn, value);
 	}
 	else { // property wraps other function calls or aggregates multiple properties into a cluster
@@ -651,8 +652,8 @@ extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr
 		switch(static_cast<int32>(id)) {
 			case 0x200: { // VoltageCompensation -- Spark Voltage Compensation.ctl
 				vCompType *vc = (vCompType*)ptr;
-				all.add(LV_CTREPhoenixSetAttribute(hdl, c_Spark_kVoltageCompensationMode, &(vc->mode)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, c_Spark_kCompensatedNominalVoltage, &(vc->nominal)));
+				all.add(SetAttribute(hdl, c_Spark_kVoltageCompensationMode, &(vc->mode), snap));
+				all.add(SetAttribute(hdl, c_Spark_kCompensatedNominalVoltage, &(vc->nominal), snap));
 				revErr = all.result();
 			}
 			break;
@@ -672,7 +673,7 @@ extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr
 
 			case 0x217: { // EncoderPositionValue
 				float32 pos = *(float32*)ptr;
-				revErr = WriteSpn(hdl, TALON_FX_SET_SENSOR_POSITION, pos, true);
+				revErr = WriteSpn(hdl, TALON_FX_SET_SENSOR_POSITION, pos, snap, true);
 			}
 			break;
 			case 0x220: // AltEncoderPositionValue
@@ -688,10 +689,10 @@ extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr
 				slotOfst ++;
 			case 0x207: { // PIDF_0	-- cluster { 4, "kP" = fD, "kI" = fD, "kD"=fD, "kF"=fD }
 				PIDFType *tune = (PIDFType*)ptr;
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kP_0 + slotOfst*8), &(tune->kP)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kI_0 + slotOfst*8), &(tune->kI)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kD_0 + slotOfst*8), &(tune->kD)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kV_0 + slotOfst*8), &(tune->kF)));
+				all.add(SetAttribute(hdl, (c_Spark_kP_0 + slotOfst*8), &(tune->kP), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kI_0 + slotOfst*8), &(tune->kI), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kD_0 + slotOfst*8), &(tune->kD), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kV_0 + slotOfst*8), &(tune->kF), snap));
 				revErr = all.result();
 			}
 			break;
@@ -704,8 +705,8 @@ extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr
 				slotOfst ++;
 			case 0x208: { // PIDOutRng_0	-- cluster { 2, "min" = fD, "max" = fD }
 				PIDRngType *rng = (PIDRngType*)ptr;
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kOutputMin_0 + slotOfst*8), &(rng->min)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kOutputMax_0 + slotOfst*8), &(rng->max)));
+				all.add(SetAttribute(hdl, (c_Spark_kOutputMin_0 + slotOfst*8), &(rng->min), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kOutputMax_0 + slotOfst*8), &(rng->max), snap));
 				revErr = all.result();
 			}
 			break;
@@ -718,10 +719,10 @@ extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr
 				slotOfst ++;
 			case 0x209: { // PIDAdv_0	-- { 4, "i Zone" = fD, "max I Accum" = fD, "d Filter"=fD, "error Limit"=fD }
 				PIDAdvType *adv = (PIDAdvType*)ptr;
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kIZone_0 + slotOfst*8), &(adv->iZone)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kIMaxAccum_0 + slotOfst*4), &(adv->maxI)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kDFilter_0 + slotOfst*8), &(adv->dFilter)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kAllowedClosedLoopError_0 + slotOfst*4), &(adv->errLimit)));
+				all.add(SetAttribute(hdl, (c_Spark_kIZone_0 + slotOfst*8), &(adv->iZone), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kIMaxAccum_0 + slotOfst*4), &(adv->maxI), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kDFilter_0 + slotOfst*8), &(adv->dFilter), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kAllowedClosedLoopError_0 + slotOfst*4), &(adv->errLimit), snap));
 				revErr = all.result();
 			}
 			break;
@@ -734,11 +735,11 @@ extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr
 				slotOfst ++;
 			case 0x20a: { // PIDModel_0	-- cluster { 5, "kS" = fD, "kA" = fD, "kG"=fD, "kCos"=fD, "Cos Ratio"=fD }
 				PIDMdlType *model = (PIDMdlType*)ptr;
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kS_0 + slotOfst*5), &(model->kS)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kA_0 + slotOfst*5), &(model->kA)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kG_0 + slotOfst*5), &(model->kG)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kCos_0 + slotOfst*5), &(model->kCos)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kCosRatio_0 + slotOfst*5), &(model->kCosRatio)));
+				all.add(SetAttribute(hdl, (c_Spark_kS_0 + slotOfst*5), &(model->kS), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kA_0 + slotOfst*5), &(model->kA), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kG_0 + slotOfst*5), &(model->kG), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kCos_0 + slotOfst*5), &(model->kCos), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kCosRatio_0 + slotOfst*5), &(model->kCosRatio), snap));
 				revErr = all.result();
 			}
 			break;
@@ -750,11 +751,11 @@ extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr
 				slotOfst ++;
 			case 0x222: { // MAXMotionConfig_0	-- cluster {5, "Cruise Velocity"=fD, "Accel Limit"=fD, "Jerk Limit"=fD, "Goal Error"=fD, "Mode"=uL}
 				MAXCfgType *mmCfg = (MAXCfgType*)ptr;
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionCruiseVelocity_0 + slotOfst*5), &(mmCfg->vel)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionMaxAccel_0 + slotOfst*5), &(mmCfg->accel)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionMaxJerk_0 + slotOfst*5), &(mmCfg->jerk)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionAllowedProfileError_0 + slotOfst*5), &(mmCfg->goal)));
-				all.add(LV_CTREPhoenixSetAttribute(hdl, (c_Spark_kMAXMotionPositionMode_0 + slotOfst*5), &(mmCfg->mode)));
+				all.add(SetAttribute(hdl, (c_Spark_kMAXMotionCruiseVelocity_0 + slotOfst*5), &(mmCfg->vel), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kMAXMotionMaxAccel_0 + slotOfst*5), &(mmCfg->accel), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kMAXMotionMaxJerk_0 + slotOfst*5), &(mmCfg->jerk), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kMAXMotionAllowedProfileError_0 + slotOfst*5), &(mmCfg->goal), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kMAXMotionPositionMode_0 + slotOfst*5), &(mmCfg->mode), snap));
 				revErr = all.result();
 			}
 			break;
@@ -797,6 +798,13 @@ static int32 ReadFlags(const CTREDevice *dev, const uint32_t (&spns)[8], LVBoole
 	for(int i = 0; i < 8; i++)
 		flags[i] = err == OK && spns[i] && values[n++] != 0;
 	return err;
+}
+
+// One fetch of the device's configs serves every config a property writes (a cluster such as PIDF gains
+// writes several), as for a read
+extern "C" int32 LV_CTREPhoenixSetAttribute(CTREDevice *hdl, int32 id, void *ptr) {
+	ConfigSnapshot snap;
+	return SetAttribute(hdl, id, ptr, &snap);
 }
 
 // One status signal into a float32 property
