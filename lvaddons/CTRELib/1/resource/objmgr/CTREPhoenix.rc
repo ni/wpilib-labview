@@ -58,7 +58,7 @@ attribute:  SmartCurrentConfig
 
 attribute:  VoltageCompensation	
     "Power:Voltage Compensation"
-	typedef "<vilib>:REV Custom Controls\Spark Voltage Compensation.ctl"    readwrite	29	  200
+	typedef "<vilib>:CTRE Custom Controls\CTREPhoenix Voltage Compensation.ctl"    readwrite	29	  200
 	"Voltage Compensation Mode: Sets the type of voltage compensation. 'Nominal Voltage Compensation Mode' will scale the applied output at the current voltage level to the configured nominal voltage level. This helps with driving consistency as voltage levels change."	"REVSpark_Properties.html"	"..\..\help\REVSpark_Reference.chm"
 
 attribute:  CurrentChop	
@@ -695,22 +695,22 @@ attribute:  ForceEnableStatus_9
 
 attribute:  MotorFaults	
     "Status:Faults"
-	typedef "<vilib>:REV Custom Controls\Spark Faults.ctl"  readonly	29	  226
+	typedef "<vilib>:CTRE Custom Controls\CTREPhoenix Faults.ctl"  readonly	29	  226
 	"Motor Faults: Fault issues currently present."	"REVSpark_Properties.html"	"..\..\help\REVSpark_Reference.chm"
 
 attribute:  MotorStickyFaults	
     "Status:Sticky Faults"
-	typedef "<vilib>:REV Custom Controls\Spark Faults.ctl"  readonly	29	  227
+	typedef "<vilib>:CTRE Custom Controls\CTREPhoenix Faults.ctl"  readonly	29	  227
 	"Motor Faults: Fault issues that occurred since they were last cleared."	"REVSpark_Properties.html"	"..\..\help\REVSpark_Reference.chm"
 
 attribute:  MotorWarnings	
     "Status:Warnings"
-	typedef "<vilib>:REV Custom Controls\Spark Warnings.ctl"  readonly	29	  228
+	typedef "<vilib>:CTRE Custom Controls\CTREPhoenix Warnings.ctl"  readonly	29	  228
 	"Motor Warnings: Warnings currently present."	"REVSpark_Properties.html"	"..\..\help\REVSpark_Reference.chm"
 
 attribute:  MotorStickyWarnings	
     "Status:Sticky Warnings"
-	typedef "<vilib>:REV Custom Controls\Spark Warnings.ctl"  readonly	29	  229
+	typedef "<vilib>:CTRE Custom Controls\CTREPhoenix Warnings.ctl"  readonly	29	  229
 	"Motor Warnings: Warnings that occurred since they were last cleared."	"REVSpark_Properties.html"	"..\..\help\REVSpark_Reference.chm"
 
 
@@ -718,6 +718,6 @@ attribute:  MotorStickyWarnings
 
 attribute:  MotorDetails	
     "Motor Details"
-	typedef "<vilib>:REV Custom Controls\c_REVLib_MotorDetails.ctl"  readonly	29	  22A
+	typedef "<vilib>:CTRE Custom Controls\CTREPhoenix Motor Details.ctl"  readonly	29	  22A
 	"Motor Details: CAN address, FW version, Motor type, and advanced product info."	"REVSpark_Properties.html"	"..\..\help\REVSpark_Reference.chm"
 
