@@ -74,9 +74,16 @@ Each pull request's VI review checks the VIs and controls it adds or changes aga
   pinned phoenix6 wheel (CI runs it with `--check`), so adding or removing a getter, or a Phoenix 6
   release that moves a signal, needs only that, not changes to the test VIs. A Talon's differential
   and averaged signals report CTRE's RX timeout (-1003) without a differential mechanism, which
-  `getters.csv` allows. `passed` says whether every check passed; `failures` lists the ones that
-  didn't, `results` all of them. Run it from a fresh LabVIEW: a VI that hangs in CTRE's library can
-  only be stopped by quitting LabVIEW. The tests aren't part of the add-ons.
+  `getters.csv` allows. Last, `Test TalonFX.vi` runs `helpers/Test Properties.vi`, which checks the
+  CTREPhoenix property nodes on the device's refnum: a status signal and a config read, configs
+  written and read back, the cluster properties (whose types are CTRELib's own typedefs in
+  `CTRE Custom Controls`), and properties with no Phoenix 6 equivalent, which report error 53. It
+  puts back the configs it writes, because CTRE's simulator keeps each device's configs between runs
+  (in `ctre_sim` in LabVIEW's folder; delete a device's file there to start it from its defaults).
+  `passed` says whether every check passed; `failures` lists the ones that didn't, `results` all of
+  them. Run it from a fresh LabVIEW: a VI that hangs in CTRE's library can only be stopped by
+  quitting LabVIEW, and a second run in the same LabVIEW can fail. The tests aren't part of the
+  add-ons.
 - Test changes to the APIs on a Systemcore robot with a project created from the
   FRC robot project template.
 
