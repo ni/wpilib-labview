@@ -353,6 +353,16 @@ static int32 WriteSpn(const CTREDevice *dev, uint32_t spn, double value, bool ov
 	if(!api.loaded)
 		return fNotFound;
 	int type = ConfigType(spn);
+	if(type == kCTRENotConfig)
+		return mgNotSupported;
+	if(!overrideIfDuplicate) {
+		// CTRE accepts and ignores a config this kind of device doesn't have, so check that it has this one,
+		// to report the property as not supported as a read does. Other errors are left to the write.
+		ConfigSnapshot snap;
+		double current;
+		if(ReadConfig(dev, spn, type, &current, &snap) == mgNotSupported)
+			return mgNotSupported;
+	}
 	char *str = NULL;
 	int status;
 	switch(type) {
