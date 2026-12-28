@@ -17,7 +17,7 @@
 #include "status_code.h"
 // #include "udrefnumexports.h" internal header
 
-// Property nodes for Phoenix 6 devices (the CTREPhoenix class in resource/objmgr), over CTRE's C API
+// Property nodes for Phoenix 6 devices (the CTREPhoenix and CTRETalon classes in resource/objmgr), over CTRE's C API
 // in CTRE_PhoenixTools, which this loads from its own folder: the add-on's resource folder, where the
 // CTRELib VIs load it from too.
 //
@@ -66,6 +66,7 @@ extern "C" uintptr_t LV_CTREStackCallback(void) {
 #include <rev/CANCommonParameters.h>
 #include <rev/CANSparkParameters.h>
 #include "FRCPropIDs.h"
+#include "CANMotorOps.h"
 #include "ctre_config_types.h"
 
 static_assert(sizeof(paramInfo) / sizeof(paramInfo[0]) == kDetachedEncoderDeviceID + 1,
@@ -1077,6 +1078,21 @@ static int32 GetAttribute(CTREDevice *hdl, int32 id, void *ptr, ConfigSnapshot *
 extern "C" int32 LV_CTREPhoenixGetAttribute(CTREDevice *hdl, int32 id, void *ptr) {
 	ConfigSnapshot snap;
 	return GetAttribute(hdl, id, ptr, &snap);
+}
+
+// A CTRE Talon's functions for the CAN Motor property node class (FRC_CANMotorLV), which TalonFX_open.vi
+// and TalonFXS_open.vi register
+static int32 MotorGetAttribute(void *session, int32 id, void *value) {
+	return LV_CTREPhoenixGetAttribute(static_cast<CTREDevice *>(session), id, value);
+}
+
+static int32 MotorSetAttribute(void *session, int32 id, void *value) {
+	return LV_CTREPhoenixSetAttribute(static_cast<CTREDevice *>(session), id, value);
+}
+
+extern "C" uintptr_t LV_CTREPhoenixMotorOps(void) {
+	static const CANMotorOps ops = {MotorGetAttribute, MotorSetAttribute};
+	return reinterpret_cast<uintptr_t>(&ops);
 }
 }
 

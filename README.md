@@ -4,7 +4,7 @@ LabVIEW APIs for WPILib and FRC vendor libraries on Systemcore, as LabVIEW add-o
 
 | Add-on | What it is |
 |---|---|
-| [`lvaddons/wpilib`](lvaddons/wpilib) | The LabVIEW WPILib: Systemcore (`MRC`) wrappers, NetworkTables, the WPI robot framework, palettes, and the FRC project templates |
+| [`lvaddons/wpilib`](lvaddons/wpilib) | The LabVIEW WPILib: Systemcore (`MRC`) wrappers, NetworkTables, the WPI robot framework, palettes, the FRC project templates, and the CAN Motor property nodes that REVlib's and CTRELib's motor controllers share (see [CAN Motor property nodes](#can-motor-property-nodes)) |
 | [`lvaddons/REVlib`](lvaddons/REVlib) | LabVIEW wrappers for REV Robotics' REVLib (SPARK motor controllers) |
 | [`lvaddons/CTRELib`](lvaddons/CTRELib) | LabVIEW wrappers for CTR Electronics' Phoenix 6 (Talon FX and FXS, CANcoder, CANdi, CANdle, CANrange, Pigeon 2): getters, setters, configurators and control requests, and property nodes for the devices |
 | [`lvaddons/systemcore-deploy`](lvaddons/systemcore-deploy) | The development-machine side of deploying a LabVIEW project to a Systemcore robot with `git push`, from LabVIEW's Tools menu or [from the command line](docs/deploy-from-the-command-line.md). The robot side is in [ni/systemcore-labview](https://github.com/ni/systemcore-labview). |
@@ -58,12 +58,14 @@ The add-ons call two kinds of native libraries, neither of which is committed he
   coordinates (or, for CTRE, Python wheel URL), version, and sha256, and
   [`scripts/fetch_natives.py`](scripts/fetch_natives.py) downloads the right ones into each
   add-on's `resource` folder.
-- **The shim libraries** `FRC_NetworkTablesLV` (wpilib), `FRC_REVLibLV` (REVlib) and
-  `FRC_CTRELibLV` (CTRELib), which adapt those libraries to LabVIEW. Their source is in
-  [`src/`](src); see [Building](#building). `FRC_REVLibLV` backs REVlib's property nodes and passes
-  on REVlib's calls into REV's C API (see below).
+- **The shim libraries** `FRC_NetworkTablesLV` and `FRC_CANMotorLV` (wpilib), `FRC_REVLibLV` (REVlib)
+  and `FRC_CTRELibLV` (CTRELib), which adapt those libraries to LabVIEW. Their source is in
+  [`src/`](src); see [Building](#building). `FRC_CANMotorLV` backs the CAN Motor property nodes (see
+  [CAN Motor property nodes](#can-motor-property-nodes)). `FRC_REVLibLV` backs REVlib's property
+  nodes and passes on REVlib's calls into REV's C API (see below).
   `FRC_CTRELibLV` backs CTRELib's property nodes (the
-  `CTREPhoenix` class: a device's open VI, such as `TalonFX_open.vi`, returns the refnum): it loads `CTRE_PhoenixTools` from
+  `CTREPhoenix` class, and `CTRE Talon` for the Talon FX and FXS: a device's open VI, such as
+  `TalonFX_open.vi`, returns the refnum): it loads `CTRE_PhoenixTools` from
   the add-on and reads and writes Phoenix 6 configs and status signals, using the SPARK property IDs
   REVlib's property nodes have. It also passes on the CTRE calls whose structs hold the CAN bus name
   as a pointer, which a LabVIEW cluster can't: `c_ctre_phoenix6_get_signal` (for every getter VI)
@@ -137,6 +139,29 @@ Notes:
   (`CTRE_PhoenixTools_Sim`) under that name, with the device simulation libraries it loads, as
   CTRE's Python package uses on a desktop. Those need glibc 2.38 or later on Linux (Ubuntu 24.04, for
   one) and macOS 15 or later.
+
+## CAN Motor property nodes
+
+A REV SPARK's and a CTRE Talon FX's or FXS's refnum is also a **CAN Motor** refnum, so code that
+takes a CAN Motor (`CANMotorRefnum.ctl`, in the wpilib add-on's `Rock Robotics\WPI\MotorControl\CAN Motor`)
+and uses its property nodes (the MRC palette's **CAN Motor Property Access**) works with either
+vendor's motor. Each vendor's own refnum keeps the properties only it has.
+
+- The refnums are classes of one generic type, `FRCCANDevice` ("FRC CAN Device"), which the wpilib
+  add-on defines (`resource/objmgr/FRCCANDevice.rch`): `CANMotor` (`FRCCANDevice.rc`), the
+  properties both vendors' motors support; `RevSpark` (REVlib's `REVSpark.rc`, parent `CANMotor`),
+  the rest of a SPARK's; and `CTREPhoenix` (every CTRE device) and `CTRE Talon` (parents
+  `CTREPhoenix` and `CANMotor`, the rest of a Talon's) in CTRELib's `CTREPhoenix.rc`. A class's own
+  properties name its vendor's library and functions; `CANMotor`'s use the type's,
+  `FRC_CANMotorLV`.
+- LabVIEW calls a property's functions whatever class the refnum is, so `FRC_CANMotorLV` finds the
+  vendor: each vendor's open VI registers its session with that vendor's get and set functions
+  (`CAN Motor Register.vi`, with `LV_REVSparkMotorOps` or `LV_CTREPhoenixMotorOps`) and its close VI
+  removes it (`CAN Motor Unregister.vi`). A refnum that isn't registered reports error 1556.
+- A property is a CAN Motor property when it means the same on both vendors and works on both
+  simulators: `tests/CANMotor/Run CAN Motor Tests.vi` checks them on a simulated Talon FX and a
+  simulated SPARK through a CAN Motor refnum. Another vendor's motor joins by defining its class with
+  parent `CANMotor` in its own `.rc`, implementing those properties, and registering its sessions.
 
 ## Not done yet
 

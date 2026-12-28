@@ -1,6 +1,7 @@
 [win32U, win64U, linuxU]
 LV_CTREPhoenixGetAttribute
 LV_CTREPhoenixSetAttribute
+LV_CTREPhoenixMotorOps
 LV_CTREPhoenixOpen
 LV_CTREPhoenixClose
 LV_CTREPhoenixDevice

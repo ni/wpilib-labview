@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <cstdint>
 #include "extcode.h"
+#include "CANMotorOps.h"
 // #include "udrefnumexports.h" internal header
 
 #include <rev/CANCommonParameters.h>
@@ -774,11 +775,17 @@ extern "C" int32 LV_REVSparkGetAttribute(c_Spark_handle hdl, c_Spark_ConfigParam
 #pragma pack(pop)
 #endif
 
+// A SPARK's functions for the CAN Motor property node class (FRC_CANMotorLV), which SPARK Open Brushless.vi
+// registers
+static int32 MotorGetAttribute(void *session, int32 id, void *value) {
+	return LV_REVSparkGetAttribute(static_cast<c_Spark_handle>(session), static_cast<c_Spark_ConfigParameter>(id), value);
+}
 
+static int32 MotorSetAttribute(void *session, int32 id, void *value) {
+	return LV_REVSparkSetAttribute(static_cast<c_Spark_handle>(session), static_cast<c_Spark_ConfigParameter>(id), value);
+}
 
-
-
-
-
-
-
+extern "C" uintptr_t LV_REVSparkMotorOps(void) {
+	static const CANMotorOps ops = {MotorGetAttribute, MotorSetAttribute};
+	return reinterpret_cast<uintptr_t>(&ops);
+}

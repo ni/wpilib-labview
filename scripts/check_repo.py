@@ -8,6 +8,9 @@
 - WPILib's own libraries use "version": "wpilib", so wpilibVersion alone sets the WPILib release
   that a build (and its version, scripts/version.py) tracks.
 - Every platform in natives.json has an archive name in scripts/package.py.
+- The property node classes (.rc/.rch in resource/objmgr) are consistent: one .rch per generic type,
+  every parent class defined, no property twice along a class and its parents (LabVIEW would list it
+  twice, not override it), and every property outside the .rch's add-on names its own library.
 """
 
 import json
@@ -23,6 +26,54 @@ from package import ASSETS  # noqa: E402
 FORBIDDEN = re.compile(r"\.(so|dll|dylib|exe|lib|pdb)$|\.so\.\d|\.(aliases|lvlps|lvprojstate)$|\.UserState/", re.I)
 WPILIB_GROUP = re.compile(r"org\.wpilib\.")
 OWN_VERSIONS = {"org.wpilib.mrclib"}  # WPILib projects versioned apart from the WPILib release
+
+
+def objmgr_errors():
+    """The problems in the add-ons' property node classes (resource/objmgr/*.rc and *.rch)."""
+    errors, rch, classes = [], {}, {}
+    for path in sorted(ROOT.glob("lvaddons/*/1/resource/objmgr/*.rch")):
+        generic = re.search(r"^genericType:\s*(\S+)", path.read_text(encoding="utf-8"), re.M)
+        if generic:
+            if generic[1] in rch:
+                errors.append(f"{path.relative_to(ROOT)}: generic type {generic[1]} is also defined in {rch[generic[1]]}")
+            rch[generic[1]] = path.relative_to(ROOT)
+    for path in sorted(ROOT.glob("lvaddons/*/1/resource/objmgr/*.rc")):
+        label, addon = path.relative_to(ROOT), path.parts[len(ROOT.parts) + 1]
+        current = None
+        for block in re.split(r"(?m)^\s*(?=(?:class|attribute):)", path.read_text(encoding="utf-8")):
+            if block.startswith("class:"):
+                name = block.split()[1]
+                generic = re.search(r"^genericType:\s*(\S+)", block, re.M)
+                parents = re.search(r"^super:\s*(.+)$", block, re.M)
+                current = classes.setdefault(name, {"generic": generic and generic[1], "parents": set(), "attributes": [], "rc": label})
+                current["parents"] |= {p.strip() for p in parents[1].split(",")} if parents else set()
+                if current["generic"] not in rch:
+                    errors.append(f"{label}: class {name}'s generic type {current['generic']} has no .rch")
+            elif block.startswith("attribute:") and current is not None:
+                long_name = re.search(r'"([^"]*)"', block)[1]
+                help_line = [line for line in block.strip().splitlines() if line.strip()][-1]
+                own_library = len(re.sub(r'"[^"]*"', "", help_line).split()) >= 2
+                if not own_library and rch.get(current["generic"]) and rch[current["generic"]].parts[1] != addon:
+                    errors.append(f"{label}: {long_name} needs its own library and functions: the generic type's "
+                                  f"are in another add-on ({rch[current['generic']]})")
+                if not long_name.endswith(":-"):  # a palette separator, which REV's classes repeat
+                    current["attributes"].append(long_name)
+                current["rc"] = label  # forward declarations of a class are in other .rc files
+
+    def chain(name, seen=()):
+        if name in seen:
+            return []
+        own = classes[name]
+        return own["attributes"] + [a for p in sorted(own["parents"]) if p in classes for a in chain(p, seen + (name,))]
+
+    for name, own in classes.items():
+        for parent in own["parents"] - set(classes):
+            errors.append(f"{own['rc']}: class {name}'s parent {parent} isn't defined")
+        names = chain(name)
+        twice = sorted({a for a in names if names.count(a) > 1})
+        if twice:
+            errors.append(f"{own['rc']}: class {name} has {', '.join(twice)} more than once (itself or its parents)")
+    return errors
 
 
 def main():
@@ -87,6 +138,7 @@ def main():
                 errors.append(f"{label} {what}: the url must be https")
             if not re.fullmatch(r"[0-9a-f]{64}", entry.get("sha256", "")):
                 errors.append(f"{label} {what}: no sha256")
+    errors += objmgr_errors()
 
     for e in errors:
         print(f"::error::{e}")
