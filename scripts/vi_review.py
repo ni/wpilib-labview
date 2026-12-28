@@ -1364,10 +1364,11 @@ def copilot_notes(path, report, url):
         else:
             print(f"{name(v['path'])}{same(v)}\n\n{untrusted(re.sub(r'^\s*Problems:\s*', '', text))}\n")
     cross = notes.get("cross")
+    if clean:
+        print(f"No notes on {', '.join(name(v['path']) + same(v, named=False) for v in clean)} "
+              f"{'by itself' if len(clean) == 1 else 'each by itself'}.\n")
     if isinstance(cross, str) and cross.strip() and "No cross-VI problems found" not in cross:
         print(f"**Across VIs**\n\n{untrusted(cross, 3000)}\n")
-    if clean:
-        print(f"No notes on {', '.join(name(v['path']) + same(v, named=False) for v in clean)}.\n")
     if failed:
         print(f"Copilot didn't answer for {', '.join(name(p) for p in failed)}.\n")
     untranslated = [p for p in notes.get("untranslated") or [] if isinstance(p, str)]
