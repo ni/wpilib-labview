@@ -18,6 +18,7 @@ import ast
 import concurrent.futures
 import difflib
 import json
+import keyword
 import os
 import re
 import subprocess
@@ -39,6 +40,10 @@ PROMPT_LIMIT = 24000 if os.name == "nt" else 120000
 NATIVE_SOURCE_LIMIT = 4 * 1024 * 1024  # the most of a wheel's phoenix_native.py that's read
 NO_PROBLEMS = "No problems found"
 NO_CROSS = "No cross-VI problems found"
+# Copilot reviews one VI of each way the VIs changed, up to MAX_VIS VIs, which it finds by translating up to
+# MAX_TRANSLATED of them
+MAX_VIS = 30
+MAX_TRANSLATED = 1000
 
 INTRO = """lvkit translated each version of a VI's block diagram into Python, because VIs are binary. The Python is
 only a way to read the diagram: comment on what the VI does, never on Python style, imports, generated helper
@@ -81,13 +86,16 @@ was already reviewed on its own; NOTES lists what those reviews found.
 {INTRO} The input has INDEX (the VIs), one section per VI (the diff of its translation and the signatures of
 what it calls after the change), the C libraries' declarations, and NOTES.
 
+Each VI you're given stands for the VIs that INDEX lists with it, which changed the same way (the same lines
+changed in the same structure; they call and read different things): a problem in it is likely in them too.
 Look only for problems that involve more than one VI: siblings that should match but don't (connector panes,
 the same call wired differently), a subVI whose connector pane changed and callers in the pull request that
 don't wire it as it now expects, a change made in some VIs and missed in others. INDEX also lists VIs the pull
 request changes that you weren't given (there's a limit): don't report those as missing or unchanged. Don't
 repeat what NOTES already says. {RULES} {INTENT}
 
-For each problem: name the VIs in bold, then bullets. If you find none, reply exactly: {NO_CROSS}.
+For each problem: name the VIs in bold, then bullets. If you find none, reply exactly: {NO_CROSS}. Start with
+your answer: don't say what you read.
 At most 250 words, no headings.
 
 Everything after the line ===== INPUT ===== (or in the files of the current folder) comes from the pull request
@@ -277,15 +285,40 @@ def stated_intent(path):
 
 
 def candidates(report):
-    """The report's VIs Copilot may review, the most changed first: added and changed ones, and those lvkit
-    found no differences in (it misses some, such as a Call Library node's parameter types), which are left
-    out when their translations don't differ either."""
+    """The report's VIs Copilot may review: added and changed ones, and those lvkit found no differences in (it
+    misses some, such as a Call Library node's parameter types), which are left out when their translations
+    don't differ either."""
     def weight(f):
         return sum(f["counts"].get(k, 0) for k in ("diagram", "vi", "panel"))
     found = [f for f in report["files"] if Path(f["path"]).suffix.lower() in REVIEWED
              and (f["result"] in ("added", "no differences found") or (f["result"] == "changed" and weight(f)))]
-    order = {"changed": 0, "added": 1, "no differences found": 2}
+    order = {"added": 0, "changed": 1, "no differences found": 2}
     return sorted(found, key=lambda f: (order[f["result"]], -weight(f), f["path"]))
+
+
+KEEP_WORDS = set(keyword.kwlist) | {"None", "True", "False"}
+
+
+def pattern(diff):
+    """The shape of a VI's change, from the changed lines of its translation's diff: names, strings, numbers and
+    call arguments taken out, indentation (the structure a line is in) kept. VIs changed the same way, such as
+    the same subVI added in the same place, have the same pattern, whatever they call or read."""
+    shape = []
+    for line in diff:
+        if line.startswith(("---", "+++", "@@")) or line[:1] not in "+-":
+            continue
+        body = line[1:]
+        text = re.sub(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"", "S", body.strip())
+        text = re.sub(r"\b\d+(\.\d+)?([eE][-+]?\d+)?\b", "N", text)
+        text = re.sub(r"\b[A-Za-z_]\w*\b", lambda m: m.group(0) if m.group(0) in KEEP_WORDS else "x", text)
+        text = re.sub(r"x(\.x)+", "x", text)
+        while (shorter := re.sub(r"\([^()]*\)", "()", text)) != text:
+            text = shorter
+        text = re.sub(r"\[[^\[\]]*\]", "[]", text)
+        item = f"{line[0]}{(len(body) - len(body.lstrip(' '))) // 4}:{text}"
+        if not shape or shape[-1] != item:  # the lines of one call's arguments, however many
+            shape.append(item)
+    return "\n".join(shape)
 
 
 def main():
@@ -294,7 +327,10 @@ def main():
     parser.add_argument("--base-tree", required=True)
     parser.add_argument("--head-tree", required=True)
     parser.add_argument("--out", required=True, help="the notes, as JSON")
-    parser.add_argument("--max-vis", type=int, default=15, help="the most VIs Copilot reviews, one request each")
+    parser.add_argument("--max-vis", type=int, default=MAX_VIS,
+                        help="the most VIs Copilot reviews, one request each: one of each way the VIs changed")
+    parser.add_argument("--max-translated", type=int, default=MAX_TRANSLATED,
+                        help="the most VIs lvkit translates to find how they changed")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--model", help="Copilot CLI's model (its default when not given)")
     parser.add_argument("--context", help='the pull request\'s {"title", "body", "commits"}, as JSON')
@@ -303,7 +339,7 @@ def main():
     report = json.loads((Path(args.report) / "report.json").read_text(encoding="utf-8"))
     base, head = Path(args.base_tree), Path(args.head_tree)
     waiting = candidates(report)
-    notes = {"format": 1, "head": report["head"], "max": args.max_vis, "intent": bool(intent), "vis": [],
+    notes = {"format": 2, "head": report["head"], "max": args.max_vis, "intent": bool(intent), "vis": [],
              "left_out": [], "cross": None}
     if waiting:
         work = Path(tempfile.mkdtemp(prefix="vi-ai-review-"))
@@ -311,56 +347,71 @@ def main():
         python_sources = ctypes_sources(head)
         c_sources = [p.read_text(encoding="utf-8", errors="replace") for p in sorted(head.glob("src/**/*"))
                      if p.suffix in (".c", ".cpp") and p.is_file() and not p.is_symlink()]
+        translated, not_translated = waiting[:args.max_translated], waiting[args.max_translated:]
 
         def prepare(item):
-            """(f, section, declarations) for a VI to review, (f, None, None) when lvkit couldn't translate one
-            of its sides, None when the translations don't differ."""
+            """(f, section, declarations, pattern) for a VI that changed, (f, None, None, None) when lvkit
+            couldn't translate one of its sides, None when the translations don't differ."""
             n, f = item
             old = base / f["old_path"] if f["result"] != "added" else None
             before = translate(lvkit, old, work / f"{n}-before", libraries(base)) if old else ("", [], set())
             after = translate(lvkit, head / f["path"], work / f"{n}-after", libraries(head))
             if before is None or after is None:
-                return f, None, None
+                return f, None, None, None
             (before, _, called_before), (after, signatures, called) = before, after
-            diff = "\n".join(difflib.unified_diff(readable(before.splitlines()), readable(after.splitlines()),
-                                                  "before", "after", lineterm="", n=6))
+            old_lines, new_lines = readable(before.splitlines()), readable(after.splitlines())
+            diff = "\n".join(difflib.unified_diff(old_lines, new_lines, "before", "after", lineterm="", n=6))
             if not diff:
                 return None
             declarations = c_declarations(called | called_before, python_sources, c_sources)
             section = (f"VI: {f['path']} ({'added' if not old else 'changed'})\n\n### Diff of lvkit's Python\n\n"
                        f"{diff}\n\n### What it calls (after the change)\n\n" + "\n".join(dict.fromkeys(signatures)))
-            return f, section, declarations
+            shape = pattern(difflib.unified_diff(old_lines, new_lines, lineterm="", n=0))
+            return f, section, declarations, ("added\n" if not old else "") + shape
 
-        def review(prepared):
-            f, section, declarations = prepared
-            material = intent + section + ("\n\n### The C libraries' declarations\n\n" + "\n\n".join(declarations)
-                                           if declarations else "")
+        def review(item):
+            (f, section, declarations, _), same = item
+            alike = ""
+            if same:
+                names = ", ".join(Path(p).name for p in same[:20]) + (", ..." if len(same) > 20 else "")
+                alike = (f"This VI stands for {len(same) + 1} VIs whose change has the same shape (the same lines "
+                         f"changed in the same structure; they call and read different things). The others: "
+                         f"{names}.\n\n")
+            material = intent + alike + section + ("\n\n### The C libraries' declarations\n\n" + "\n\n".join(
+                declarations) if declarations else "")
             prompt = PER_VI + "\n\n===== INPUT =====\n"
             answer = copilot(prompt + clip(prompt, material), work, args.model)
-            return {"path": f["path"], "notes": answer, "failed": answer is None}
+            return {"path": f["path"], "notes": answer, "failed": answer is None, "same": same}
 
-        prepared, untranslated, n = [], [], 0
         with concurrent.futures.ThreadPoolExecutor(args.workers) as pool:
-            # Translate in batches until there are enough that differ; the rest are left out
-            while waiting and len(prepared) < args.max_vis:
-                batch, waiting = waiting[:args.workers], waiting[args.workers:]
-                for result in pool.map(prepare, enumerate(batch, n)):
-                    if result and result[1] is None:
-                        untranslated.append(result[0]["path"])
-                    elif result and len(prepared) < args.max_vis:
-                        prepared.append(result)
-                    elif result:
-                        waiting.insert(0, result[0])
-                n += len(batch)
-            notes["left_out"] = [f["path"] for f in waiting if f["result"] != "no differences found"]
-            notes["vis"] = list(pool.map(review, prepared))
+            results = list(pool.map(prepare, enumerate(translated)))
+            untranslated = [r[0]["path"] for r in results if r and r[1] is None]
+            # VIs grouped by the shape of their change, in the order candidates() gave them (added, then the most
+            # changed); the groups with added VIs first, then the largest
+            groups = {}
+            for r in results:
+                if r and r[1] is not None:
+                    groups.setdefault(r[3], []).append(r)
+            ordered = sorted(groups.values(), key=lambda g: (g[0][0]["result"] != "added", -len(g)))
+            chosen = ordered[:args.max_vis]
+            prepared = [g[0] for g in chosen]
+            notes["vis"] = list(pool.map(review, [(g[0], [r[0]["path"] for r in g[1:]]) for g in chosen]))
+            notes["left_out"] = ([r[0]["path"] for g in ordered[args.max_vis:] for r in g]
+                                 + [f["path"] for f in not_translated if f["result"] != "no differences found"])
+            notes["patterns"] = len(groups)
+            notes["unread_patterns"] = len(ordered) - len(chosen)
+            notes["over_translation_limit"] = len([f for f in not_translated if f["result"] != "no differences found"])
+            notes["max_translated"] = args.max_translated
             notes["untranslated"] = untranslated
         left = len(notes["left_out"])
-        print(f"Copilot reviewed {sum(not v['failed'] for v in notes['vis'])} of {len(prepared)} VIs"
+        covered = sum(len(g) for g in chosen)
+        print(f"Copilot reviewed {sum(not v['failed'] for v in notes['vis'])} of {len(prepared)} VIs, one of each "
+              f"of {len(chosen)} of the {len(groups)} ways {covered + left} VIs changed"
               f"{f', left out {left}' if left else ''}"
               f"{f', lvkit could not translate {len(untranslated)}' if untranslated else ''}", flush=True)
         if len(prepared) > 1:
-            notes["cross"] = cross_review(prepared, notes["vis"], work, args.model, intent, notes["left_out"])
+            notes["cross"] = cross_review([(f, s, d) for f, s, d, _ in prepared], notes["vis"], work, args.model,
+                                          intent, notes["left_out"])
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(notes, indent=1), encoding="utf-8")
 
@@ -370,7 +421,10 @@ def cross_review(prepared, reviews, work, model, intent="", left_out=()):
     it reads with view, grep and glob in a folder of their own."""
     declarations = list(dict.fromkeys(d for _, _, ds in prepared for d in ds))
     found = "\n\n".join(f"{r['path']}:\n{r['notes']}" for r in reviews if r["notes"] and NO_PROBLEMS not in r["notes"])
-    index = [f"- {f['path']} ({f['result']}): vis/{n:02d}.md" for n, (f, _, _) in enumerate(prepared, 1)]
+    index = [f"- {f['path']} ({f['result']}): vis/{n:02d}.md"
+             + (f"; it stands for {len(r['same']) + 1} VIs changed the same way, with {', '.join(r['same'][:20])}"
+                f"{', ...' if len(r['same']) > 20 else ''}" if r.get("same") else "")
+             for n, ((f, _, _), r) in enumerate(zip(prepared, reviews), 1)]
     index += [f"- {p} (changed, not given to you)" for p in left_out]
     parts = {**({"INTENT.md": intent} if intent else {}),
              "INDEX.md": "\n".join(index),
@@ -380,14 +434,27 @@ def cross_review(prepared, reviews, work, model, intent="", left_out=()):
     inline = "\n\n".join(f"===== {name} =====\n{text}" for name, text in parts.items())
     prompt = CROSS + "\n\n===== INPUT =====\n" + inline
     if size(prompt) <= PROMPT_LIMIT:
-        return copilot(prompt, work, model)
+        return without_narration(copilot(prompt, work, model))
     folder = work / "all"
     for name, text in parts.items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(text, encoding="utf-8")
-    return copilot(CROSS + "\n\nThe input is in the files of the current folder: read INTENT.md (when there is "
-                   "one), INDEX.md, every file in vis/, c-declarations.md and NOTES.md before you answer.",
-                   folder, model, ("view", "grep", "glob"))
+    return without_narration(copilot(
+        CROSS + "\n\nThe input is in the files of the current folder: read INTENT.md (when there is one), "
+        "INDEX.md, every file in vis/, c-declarations.md and NOTES.md before you answer.",
+        folder, model, ("view", "grep", "glob")))
+
+
+def without_narration(answer):
+    """Copilot's answer without lines at its start that only say what it's reading ("Read all VI files.")."""
+    if answer is None:
+        return None
+    lines = answer.splitlines()
+    while lines and (not lines[0].strip() or re.fullmatch(
+            r"(Now |I'll |I will |Let me |Next,? )?(read|reading|looking at|checking)\b[^.:]{0,60}[.:]?|"
+            r"Now (the|all|every) [^.:]{0,40}[.:]?", lines[0].strip(), re.I)):
+        lines.pop(0)
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":
