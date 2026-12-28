@@ -1316,7 +1316,7 @@ def copilot_notes(path, report, url):
     """The comment's section of Copilot's notes (vi_ai_review.py), when they're about the reviewed commit."""
     try:
         notes = json.loads(Path(path).read_text(encoding="utf-8"))
-        if notes.get("format") != 1 or notes.get("head") != report["head"]:
+        if notes.get("format") not in (1, 2) or notes.get("head") != report["head"]:
             return
         vis = [v for v in notes.get("vis") or [] if isinstance(v, dict) and isinstance(v.get("path"), str)]
         left_out = [p for p in notes.get("left_out") or [] if isinstance(p, str)]
@@ -1330,26 +1330,44 @@ def copilot_notes(path, report, url):
     def name(p):
         return f"[{code(Path(p).name)}]({url}{views[p]}.html)" if views.get(p) else code(Path(p).name)
 
-    print(f"\n**Copilot's notes (advisory)**: Copilot read lvkit's Python translation of {len(vis)} of the VIs this "
-          f"pull request changes{', with its description,' if notes.get('intent') is True else ''} and points out "
-          f"what may be bugs. It can be wrong and miss things: check a note in the VI before acting on it.\n")
+    def same(v, named=True):
+        """The VIs a reviewed VI stands for, which changed the same way (format 2): named when it has notes,
+        which likely apply to them too."""
+        alike = [p for p in v.get("same") or [] if isinstance(p, str)]
+        if not alike:
+            return ""
+        if not named:
+            return f" (and {len(alike)} more that changed the same way)"
+        shown = ", ".join(name(p) for p in alike[:10])
+        return f" and {len(alike)} more that changed the same way ({shown}{', ...' if len(alike) > 10 else ''})"
+
+    patterns = notes.get("patterns") if notes.get("format") == 2 and isinstance(notes.get("patterns"), int) else None
+    if patterns is None:
+        read = f"{len(vis)} of the VIs this pull request changes"
+    else:
+        covered = len(vis) + sum(len(v.get("same") or []) for v in vis)
+        read = (f"{len(vis)} VIs, one of each way this pull request changes its VIs ({covered} VIs changed one of "
+                f"those {len(vis)} ways)")
+    print(f"\n**Copilot's notes (advisory)**: Copilot read lvkit's Python translation of {read}"
+          f"{', with its description,' if notes.get('intent') is True else ''} and points out what may be bugs. "
+          f"It can be wrong and miss things: check a note in the VI before acting on it.\n")
     clean, failed = [], []
     for v in vis:
         text = v.get("notes") if isinstance(v.get("notes"), str) else None
         if text is None:
             failed.append(v["path"])
         elif clean_answer(text):
-            clean.append(v["path"])
+            clean.append(v)
             check = re.search(r"(?m)^Check:.*$", text)
             if check and not re.fullmatch(r"Check:\s*(none|n/a)?\.?\s*", check.group(0), re.I):
                 print(f"{name(v['path'])}: {untrusted(check.group(0), 400)}\n")
         else:
-            print(f"{name(v['path'])}\n\n{untrusted(re.sub(r'^\s*Problems:\s*', '', text))}\n")
+            print(f"{name(v['path'])}{same(v)}\n\n{untrusted(re.sub(r'^\s*Problems:\s*', '', text))}\n")
     cross = notes.get("cross")
     if isinstance(cross, str) and cross.strip() and "No cross-VI problems found" not in cross:
         print(f"**Across VIs**\n\n{untrusted(cross, 3000)}\n")
     if clean:
-        print(f"No notes on {', '.join(name(p) for p in clean)}.\n")
+        print(f"No notes on {', '.join(name(v['path']) + same(v, named=False) for v in clean)}.\n")
     if failed:
         print(f"Copilot didn't answer for {', '.join(name(p) for p in failed)}.\n")
     untranslated = [p for p in notes.get("untranslated") or [] if isinstance(p, str)]
@@ -1358,7 +1376,19 @@ def copilot_notes(path, report, url):
               f"{', ...' if len(untranslated) > 20 else ''}, so Copilot didn't read "
               f"{'them' if len(untranslated) > 1 else 'it'}.\n")
     if left_out:
-        print(f"Not read ({len(left_out)}; it reads the {limit} most changed): "
+        if patterns is None:
+            why = f"it reads the {limit} most changed"
+        else:
+            reasons = []
+            if notes.get("unread_patterns"):
+                n = notes["unread_patterns"]
+                reasons.append(f"they changed in {n} more way{'s' if n != 1 else ''}, and it reads one VI of each of at "
+                               f"most {limit}")
+            if notes.get("over_translation_limit"):
+                reasons.append(f"{notes['over_translation_limit']} past the {notes.get('max_translated')} VIs it "
+                               f"translates to find how they changed")
+            why = "; ".join(reasons) or "left out"
+        print(f"Not read ({len(left_out)}; {why}): "
               f"{', '.join(name(p) for p in left_out[:20])}{', ...' if len(left_out) > 20 else ''}\n")
 
 

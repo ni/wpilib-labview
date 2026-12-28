@@ -142,7 +142,8 @@ jobs:
   # job's token, which can only read the repository and make Copilot requests (billed to the organization),
   # and without tools, except ones that read its own input folder: what it reads is the pull request's, so it
   # could be steered, and the comment shows what it wrote as untrusted text. Set the repository variable
-  # VI_REVIEW_COPILOT to off to skip it; VI_REVIEW_COPILOT_MAX_VIS sets how many VIs it reads (15).
+  # VI_REVIEW_COPILOT to off to skip it; VI_REVIEW_COPILOT_MAX_VIS sets how many VIs it reads (30), one of
+  # each way the VIs changed.
   copilot:
     name: Copilot's notes
     needs: report
@@ -203,7 +204,7 @@ jobs:
       - name: Ask Copilot
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          MAX_VIS: ${{ vars.VI_REVIEW_COPILOT_MAX_VIS || 15 }}
+          MAX_VIS: ${{ vars.VI_REVIEW_COPILOT_MAX_VIS || 30 }}
         run: |
           python scripts/vi_ai_review.py --report "$RUNNER_TEMP/report" --context "$RUNNER_TEMP/context.json" \
             --base-tree "$RUNNER_TEMP/trees/base" --head-tree "$RUNNER_TEMP/trees/head" \

@@ -103,12 +103,14 @@ the pull request and its "VI review" status link to it.
 - The review also checks each added or changed VI and control against [the rules for saving
   them](#saving-labview-files) and lists what doesn't follow them in its table and comment.
 - **Copilot's notes (advisory)** in the comment come from `scripts/vi_ai_review.py`: Copilot reads lvkit's
-  Python translation of each changed VI (the 15 most changed), with the pull request's description and how
-  the C libraries declare the functions the VI calls, and points out what may be bugs; then it reads them all
-  together for problems that span VIs, such as siblings wired differently. It can be wrong and miss things,
-  so check a note in the VI before acting on it. Each VI is one Copilot request, billed to the organization;
-  the repository variable `VI_REVIEW_COPILOT_MAX_VIS` changes how many it reads, and `VI_REVIEW_COPILOT=off`
-  turns the notes off.
+  Python translation of the changed VIs, with the pull request's description and how the C libraries declare
+  the functions a VI calls, and points out what may be bugs; then it reads them all together for problems
+  that span VIs, such as siblings wired differently. lvkit translates every changed VI (up to 1000), and the
+  VIs whose changes have the same shape (the same lines changed in the same structure, whatever they call)
+  are grouped: Copilot reads one VI of each group, added VIs' groups first, then the largest, and the comment
+  says which VIs each one stands for. It can be wrong and miss things, so check a note in the VI before
+  acting on it. Each VI it reads is one Copilot request, billed to the organization; the repository variable
+  `VI_REVIEW_COPILOT_MAX_VIS` changes how many it reads (30), and `VI_REVIEW_COPILOT=off` turns the notes off.
 - The **VI Review** workflow (`.github/workflows/vi-review.yml`) runs for the pull request and triggers
   **VI Review Publish** (`vi-review-publish.yml`), which runs `scripts/vi_review.py` from main. To review a
   pull request again, run VI Review Publish from the Actions tab with its number. Reviews stay for 30 days.
