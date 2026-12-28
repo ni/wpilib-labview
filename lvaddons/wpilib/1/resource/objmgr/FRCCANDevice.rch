@@ -1,0 +1,19 @@
+///// FRCCANDevice Type Definition /////
+genericType: FRCCANDevice
+genericTypeName: "FRC CAN Device"
+control: FRCCANDevice.ctl
+objtype: Refnum
+sorted: no
+adapt: yes
+matchExact: withInheritance
+menuSelect: yes
+setFunction: LV_CANMotorSetAttribute
+getFunction: LV_CANMotorGetAttribute
+library: FRC_CANMotorLV.*
+termName: "CAN Device"
+cleanup: idle
+calling: C
+passAttributeError: none
+passMethodError: none
+hasActiveProp: no
+passEventRegError: none

@@ -1,0 +1,159 @@
+RCversion: 3
+include: "FRCCANDevice.rch"
+
+///// CANMotor Class Definition /////
+class: CANMotor
+genericType: FRCCANDevice
+passAttributeError: none
+className: "CAN Motor"
+flags: 0
+
+attribute:  Inverted	
+    "Power:Inverted"
+	bool	readwrite	29	  2D
+	"Inverted: Sets whether the direction the motor is driven is inverted."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  IdleMode	
+    "Power:Idle Mode"
+	uL	enum	{"Coast"=0, "Brake"=1}    readwrite	29	  6
+	"Idle Mode: The motor's disabled behavior type."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  OpenLoopRampRate	
+    "Power:Open Loop Ramp Rate"
+	fS	readwrite	29	  38
+	"Open Loop Ramp Rate: Ramp rate for the duty cycle applied to the motor with open-loop control. This value is the desired change in duty cycle per second."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  MotorOutputCurrent	
+    "Power:Output Current"
+	fS  readonly	29	  201
+	"Motor Output Current: The amps being consumed by the motor."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  MotorTemperature
+    "Power:Motor Temperature"
+	fS  readonly	29	  202
+	"Motor Temperature: Temperature of motor controller in degC."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  MotorBusVoltage	
+    "Power:Bus Voltage"
+	fS  readonly	29	  203
+	"Motor Bus Voltage: The input voltage to the motor controller."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  MotorAppliedOutput
+    "Power:Applied Output"
+	fS  readonly	29	  204
+	"Motor Applied Output: The equivalent DC volts being applied to the motor."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  FollowerModeInfo	
+    "Follow"
+	cluster {2, "Leader CAN ID"=uL, "Inverted"=bool}	readwrite	29	  205
+	"Follower Info: Is the duty cycle value received from the leader motor controller be inverted. CAN ID of the leader motor controller."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  PIDF_0	
+    "PID:Slot 0:PIDF Gains"
+	cluster { 4, "kP" = fS, "kI" = fS, "kD"=fS, "kF"=fS } readwrite	29	  207
+	"PID Slot 0 Coefficients: kP, kI, kD, and the velocity feed-forward coefficient kF."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  PIDF_1	
+    "PID:Slot 1:PIDF Gains"
+	cluster { 4, "kP" = fS, "kI" = fS, "kD"=fS, "kF"=fS } readwrite	29	  20B
+	"PID Slot 1 Coefficients: kP, kI, kD, and the velocity feed-forward coefficient kF"	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  PIDF_2	
+    "PID:Slot 2:PIDF Gains"
+	cluster { 4, "kP" = fS, "kI" = fS, "kD"=fS, "kF"=fS } readwrite	29	  20F
+	"PID Slot 2 Coefficients: kP, kI, kD, and the velocity feed-forward coefficient kF"	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  EncoderPositionValue	
+    "Sensor:Encoder:Position"
+	fS	readwrite	29	  217
+	"Encoder Position Value: Most recent position for the internal encoder."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  EncoderVelocityValue	
+    "Sensor:Encoder:Velocity"
+	fS	readonly	29	  218
+	"Encoder Velocity Value: Most recently calculated velocity for the internal encoder."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  LimitSwitchFwdPolarity	
+    "Sensor:Limit Switch:Forward Polarity"
+	bool	readwrite	29	  32
+	"Limit Switch Fwd Polarity: Sets whether the hardware forward limit switch is normally-open or normally-closed."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  HardLimitFwdEn	
+    "Sensor:Limit Switch:Forward Enable"
+	uL    enum {"Move"=0, "Stop"=1, "Set Sensor"=2, "Stop & Set Sensor"=3}    readwrite	29	  34
+	"Hard Limit Fwd En: The forward limit switch mode. Sets the behavior for when the limit switch is triggered."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  LimitSwitchFwdValue	
+    "Sensor:Limit Switch:Forward Limit Reached"
+	bool	readwrite	29	  219
+	"Hard Limit Fwd Value: Indicates whether the forward limit was reached."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  LimitSwitchRevPolarity	
+    "Sensor:Limit Switch:Reverse Polarity"
+	bool	readwrite	29	  33
+	"Limit Switch Rev Polarity: Sets whether the hardware reverse limit switch is normally-open or normally-closed."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  HardLimitRevEn	
+    "Sensor:Limit Switch:Reverse Enable"
+	uL    enum {"Move"=0, "Stop"=1, "Set Sensor"=2, "Stop & Set Sensor"=3}    readwrite	29	  35
+	"Soft Limit Rev En: Sets whether the soft reverse limit is enabled."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  LimitSwitchRevValue	
+    "Sensor:Limit Switch:Reverse Limit Reached"
+	bool	readwrite	29	  21A
+	"Hard Limit Rev Value: Indicates whether the reverse limit was reached."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  SoftLimitFwdEn	
+    "Sensor:Soft Limit:Forward Enable"
+	bool	readwrite	29	  36
+	"Soft Limit Fwd En: Sets whether the soft forward limit is enabled."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  SoftLimitForward	
+    "Sensor:Soft Limit:Forward Setpoint"
+	fS	readwrite	29	  73
+	"Soft Limit Forward: Software implemented forward limit. Will stop the motor from moving forward after crossing the set value."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  SoftLimitForwardValue	
+    "Sensor:Soft Limit:Forward Limit Reached"
+	bool	readonly	29	  21B
+	"Soft Limit Fwd Value: Indicates whether the forward soft limit was reached."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  SoftLimitRevEn	
+    "Sensor:Soft Limit:Reverse Enable"
+	bool	readwrite	29	  37
+	"Soft Limit Rev En: Sets whether the soft reverse limit is enabled."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  SoftLimitReverse	
+    "Sensor:Soft Limit:Reverse Setpoint"
+	fS	readwrite	29	  74
+	"Soft Limit Reverse: Software implemented reverse limit. Will stop the motor from moving reverse after crossing the set value."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  SoftLimitReverseValue	
+    "Sensor:Soft Limit:Reverse Limit Reached"
+	bool	readonly	29	  21C
+	"Soft Limit Rev Value: Indicates whether the reverse soft limit was reached."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  MotorFaults	
+    "Status:Faults"
+	typedef "<vilib>:Rock Robotics\WPI\MotorControl\CAN Motor\CAN Motor Faults.ctl"  readonly	29	  226
+	"Motor Faults: Fault issues currently present."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  MotorStickyFaults	
+    "Status:Sticky Faults"
+	typedef "<vilib>:Rock Robotics\WPI\MotorControl\CAN Motor\CAN Motor Faults.ctl"  readonly	29	  227
+	"Motor Faults: Fault issues that occurred since they were last cleared."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  MotorWarnings	
+    "Status:Warnings"
+	typedef "<vilib>:Rock Robotics\WPI\MotorControl\CAN Motor\CAN Motor Warnings.ctl"  readonly	29	  228
+	"Motor Warnings: Warnings currently present."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  MotorStickyWarnings	
+    "Status:Sticky Warnings"
+	typedef "<vilib>:Rock Robotics\WPI\MotorControl\CAN Motor\CAN Motor Warnings.ctl"  readonly	29	  229
+	"Motor Warnings: Warnings that occurred since they were last cleared."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+
+attribute:  MotorDetails	
+    "Motor Details"
+	typedef "<vilib>:Rock Robotics\WPI\MotorControl\CAN Motor\CAN Motor Details.ctl"  readonly	29	  22A
+	"Motor Details: CAN address, FW version, Motor type, and advanced product info."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"

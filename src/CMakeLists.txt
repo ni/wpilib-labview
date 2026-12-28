@@ -1,5 +1,6 @@
 # Builds the native shim libraries that the add-ons' VIs call:
 #   FRC_NetworkTablesLV  (wpilib add-on)  NetworkTables, MrcLib, and data log wrappers
+#   FRC_CANMotorLV       (wpilib add-on)  CAN Motor property nodes, for any vendor's registered motor
 #   FRC_REVLibLV         (REVlib add-on)  REV's C API, loaded when first called, and SPARK
 #                                         configuration parameter wrappers
 #   FRC_CTRELibLV        (CTRELib add-on) Phoenix 6 property node wrappers
@@ -80,9 +81,15 @@ if(WIN32)
   target_link_libraries(FRC_NetworkTablesLV PRIVATE ws2_32)
 endif()
 
+# The CAN Motor property node class's functions, which call the vendor of each registered motor
+lv_shim(FRC_CANMotorLV FRC_CANMotorLV wpilib
+        FRC_CANMotorLV/CANMotor.cpp)
+target_include_directories(FRC_CANMotorLV PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/common")
+
 lv_shim(FRC_REVLibLV FRC_REVLibLV REVlib
         FRC_REVLibLV/REVCanSparkPropertyWrappers.cpp FRC_REVLibLV/REVLibLoader.cpp)
-target_include_directories(FRC_REVLibLV PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/FRC_REVLibLV/include")
+target_include_directories(FRC_REVLibLV PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/FRC_REVLibLV/include"
+                           "${CMAKE_CURRENT_SOURCE_DIR}/common")
 # Loads REVLibDriver when it's first called (REVLibLoader.cpp), so it links to nothing of REV's
 target_link_libraries(FRC_REVLibLV PRIVATE ${CMAKE_DL_LIBS})
 if(FRC_SYSTEMCORE)

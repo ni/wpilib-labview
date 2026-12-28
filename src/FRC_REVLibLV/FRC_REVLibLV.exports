@@ -1,6 +1,7 @@
 [win32U, win64U, linuxU]
 LV_REVSparkGetAttribute
 LV_REVSparkSetAttribute
+LV_REVSparkMotorOps
 c_REVLib_ErrorFromCode
 c_REVLib_RunDaemon
 c_REVLib_StopDaemon

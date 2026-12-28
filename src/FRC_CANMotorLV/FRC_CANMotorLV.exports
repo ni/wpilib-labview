@@ -1,0 +1,5 @@
+[win32U, win64U, linuxU]
+LV_CANMotorRegister
+LV_CANMotorUnregister
+LV_CANMotorGetAttribute
+LV_CANMotorSetAttribute
