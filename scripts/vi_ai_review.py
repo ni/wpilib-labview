@@ -48,7 +48,10 @@ MAX_TRANSLATED = 1000
 INTRO = """lvkit translated each version of a VI's block diagram into Python, because VIs are binary. The Python is
 only a way to read the diagram: comment on what the VI does, never on Python style, imports, generated helper
 functions, or panel/layout metadata. The C libraries' own declarations of the C functions the VI calls are the
-authority on their arguments: compare each Call Library node's argtypes/restype with them."""
+authority on their arguments: compare each Call Library node's argtypes/restype with them. The Python runs top to
+bottom, but the VI runs each node once its inputs are there, in parallel where no wire orders them, and the
+translation can leave out a wire that only orders nodes: don't report from the Python alone that a node can run
+too early or in parallel. Name it on a "Check:" line instead, so it's checked in the VI."""
 
 RULES = """Report only problems you're confident are bugs that the change introduces or keeps in code it touches,
 such as: a wire from the wrong source (a status code passed where a pointer belongs), a C call whose arguments

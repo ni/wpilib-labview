@@ -1,0 +1,52 @@
+A fix for lvkit 0.9.1, applied by VI Review Publish after it installs lvkit (vi-review-publish.yml).
+
+lvkit translated Clear Errors' error out as the constant None, so Merge Errors left it out and the Python lost
+the wire: what a VI runs after Clear Errors (a close that waits for parallel work, its error cleared so only the
+close's own error is reported) read as if it could run first. This keeps the wire, as
+LabVIEWError.clear(<error in>), a function of the generated errors module that returns None.
+Reported upstream as https://github.com/pragmatest-dev/lvkit/issues/389; remove this file once a release has the fix.
+--- a/src/lvkit/codegen/errors_module.py
++++ b/src/lvkit/codegen/errors_module.py
+@@ -37,6 +37,12 @@
+         if self.source:
+             return f"Error {self.code} at {self.source}"
+         return f"Error {self.code}"
++
++    @staticmethod
++    def clear(error: LabVIEWError | None) -> None:
++        """Clear Errors: no error, whatever ``error`` held. In the VI it runs once
++        ``error`` is there, so what its error out feeds runs after ``error``."""
++        return None
+ '''
+ 
+ LABVIEW_ERROR_NAME = "LabVIEWError"
+--- a/src/lvkit/codegen/nodes/error_vi.py
++++ b/src/lvkit/codegen/nodes/error_vi.py
+@@ -66,7 +66,9 @@
+ 
+ 
+ def _clear_errors(node: VINode, ctx: CodeGenContext) -> CodeFragment:
+-    """Clear Errors: its error out is ``None``. With a specific error code wired,
++    """Clear Errors: its error out is no error (``LabVIEWError.clear`` of a wired
++    error in, which keeps what the error out feeds after the error in; ``None``
++    when unwired). With a specific error code wired,
+     only an error of that code is cleared (the code 0 clears every error), and
+     ``specific error cleared?`` says whether it was. It runs whatever error comes
+     in."""
+@@ -79,6 +81,16 @@
+     statements: list[ast.stmt] = []
+     if code is None or code == "0":
+         cleared, error = "False", "None"
++        if incoming != "None":
++            # The error out is no error, but what it feeds waits for the error in:
++            # keep that wire, which orders the VI, in the Python.
++            ctx.import_labview_error()
++            error = ctx.make_output_var("cleared_error", node.id)
++            statements.append(
++                build_assign(
++                    error, parse_expr(f"{LABVIEW_ERROR_NAME}.clear({incoming})")
++                )
++            )
+     else:
+         cleared = ctx.make_output_var("specific_error_cleared", node.id)
+         error = ctx.make_output_var("cleared_error", node.id)
