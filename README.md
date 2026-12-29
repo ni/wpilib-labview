@@ -169,6 +169,19 @@ wired to a SPARK or a Talon it also lists that vendor's own.
   simulated SPARK through a CAN Motor refnum. Another vendor's motor joins by defining its class with
   parent `CANMotor` in its own `.rc`, implementing those properties, and registering its sessions.
 
+Property nodes on SPARK and CTRE refnums in code saved with earlier add-ons are broken (their
+properties show as invalid), and saving the VI again doesn't fix them. To move such a VI:
+
+1. Replace each broken property node: drop a Property Node (Application Control palette), wire the
+   same refnum to it, which gives it the refnum's class, select the same properties, wire them as
+   the old node's were, and delete the old node.
+2. For CTRE motors, a refnum control, indicator or constant of the CTREPhoenix type
+   (`CTREPhoenixRefnum.ctl`) that feeds a motor's property node becomes a CTRE Talon refnum
+   (right-click, Replace, Select a Control, `CTRETalonRefnum.ctl` in `CTRE Custom Controls`), or a
+   CAN Motor refnum where only the common properties are used. A refnum from `TalonFX_open.vi` or
+   `TalonFXS_open.vi` is already a CTRE Talon; pick **CTRE Talon** on
+   `Phoenix6_Device_RefNumRegistryGet.vi`'s selector to get one from the registry.
+
 ## Not done yet
 
 - **Examples** for Systemcore are still to be written.
