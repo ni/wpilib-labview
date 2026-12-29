@@ -87,7 +87,8 @@ Each pull request's VI review checks the VIs and controls it adds or changes aga
 - `tests/CANMotor/Run CAN Motor Tests.vi` runs the same CAN Motor property node checks
   (`helpers/Test CAN Motor.vi`, given only a CAN Motor refnum) on a simulated Talon FX and a
   simulated SPARK, which REV's simulator only reports signals for while it's iterated, as a robot
-  program's loop does. Set up LabVIEW as for the CTRELib tests, with REVlib from this repository too,
+  program's loop does. The Talon FX's refnum first goes through a control request and the CTRE refnum
+  registry, which return it as a CTRE Talon. Set up LabVIEW as for the CTRELib tests, with REVlib from this repository too,
   and run it from a fresh LabVIEW. A property belongs to CAN Motor (`FRCCANDevice.rc`) when it means
   the same on both vendors and passes there; see [CAN Motor property nodes](README.md#can-motor-property-nodes).
 - Test changes to the APIs on a Systemcore robot with a project created from the
