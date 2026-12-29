@@ -144,8 +144,9 @@ Notes:
 
 A REV SPARK's and a CTRE Talon FX's or FXS's refnum is also a **CAN Motor** refnum, so code that
 takes a CAN Motor (`CANMotorRefnum.ctl`, in the wpilib add-on's `Rock Robotics\WPI\MotorControl\CAN Motor`)
-and uses its property nodes (the MRC palette's **CAN Motor Property Access**) works with either
-vendor's motor. Each vendor's own refnum keeps the properties only it has.
+and uses its property nodes works with either vendor's motor. A property node takes its class from
+the refnum wired to it: wired to a CAN Motor it lists the properties both vendors' motors have, and
+wired to a SPARK or a Talon it also lists that vendor's own.
 
 - The refnums are classes of one generic type, `FRCCANDevice` ("FRC CAN Device"), which the wpilib
   add-on defines (`resource/objmgr/FRCCANDevice.rch`): `CANMotor` (`FRCCANDevice.rc`), the
@@ -158,6 +159,11 @@ vendor's motor. Each vendor's own refnum keeps the properties only it has.
   vendor: each vendor's open VI registers its session with that vendor's get and set functions
   (`CAN Motor Register.vi`, with `LV_REVSparkMotorOps` or `LV_CTREPhoenixMotorOps`) and its close VI
   removes it (`CAN Motor Unregister.vi`). A refnum that isn't registered reports error 1556.
+- A Talon stays a CTRE Talon, and so a CAN Motor, through CTRELib: the Talon open VIs and the Talon
+  control requests (`… SetControl.vi`) take and return a CTRE Talon refnum, and the refnum registry
+  VIs (`Phoenix6_Device_RefNumRegistrySet.vi` and `…Get.vi`) are polymorphic, with a CTREPhoenix and a
+  CTRE Talon instance: Set picks the one for the wired refnum, and Get's selector picks what it returns.
+  The other CTRELib VIs take any CTRE refnum, a Talon's included.
 - A property is a CAN Motor property when it means the same on both vendors and works on both
   simulators: `tests/CANMotor/Run CAN Motor Tests.vi` checks them on a simulated Talon FX and a
   simulated SPARK through a CAN Motor refnum. Another vendor's motor joins by defining its class with
