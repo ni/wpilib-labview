@@ -91,6 +91,21 @@ Each pull request's VI review checks the VIs and controls it adds or changes aga
   registry, which return it as a CTRE Talon. Set up LabVIEW as for the CTRELib tests, with REVlib from this repository too,
   and run it from a fresh LabVIEW. A property belongs to CAN Motor (`FRCCANDevice.rc`) when it means
   the same on both vendors and passes there; see [CAN Motor property nodes](README.md#can-motor-property-nodes).
+- `tests/CTREProperties/Run CTRE Property Tests.vi` checks every CTRELib property node of each
+  simulated CTRE device (`Test <device> Properties.vi`, with the checks in `helpers/<device> <n>.vi`):
+  each config is read, written with another value, read back and put back; each status signal is
+  read; and a property the device's model doesn't have (a Talon FXS config on a Talon FX) must report
+  error 53. Each device gets its own ID: CTRE's simulated devices keep running after they're
+  closed, and a Talon FXS with the ID of the Talon FX before it doesn't answer config requests. The
+  Talon FXS test sets its external sensor's simulation inputs and the update frequency of the
+  signals that have none by default, as `Test TalonFXS.vi` does. Differential signals may report
+  CTRE's RX timeout (-1003) without a differential mechanism, and the simulated Talon FXS doesn't have
+  the Quadrature Edges Per Rotation and Absolute Sensor Discontinuity Point configs (error 53). The
+  VIs were generated from the same model as `CTREPhoenix.rc` ([`scripts/ctre_properties.py`](scripts/ctre_properties.py)),
+  so they check this Phoenix 6 release's properties; properties a later release adds aren't checked
+  until checks for them are added. Run it from a fresh LabVIEW, set up as for the CTRELib tests.
+- A test VI's property reads have to use their values: LabVIEW doesn't run a property read whose
+  value nothing uses, so its check would pass without reading anything.
 - Test changes to the APIs on a Systemcore robot with a project created from the
   FRC robot project template.
 

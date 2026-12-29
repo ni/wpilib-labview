@@ -63,11 +63,9 @@ The add-ons call two kinds of native libraries, neither of which is committed he
   [`src/`](src); see [Building](#building). `FRC_CANMotorLV` backs the CAN Motor property nodes (see
   [CAN Motor property nodes](#can-motor-property-nodes)). `FRC_REVLibLV` backs REVlib's property
   nodes and passes on REVlib's calls into REV's C API (see below).
-  `FRC_CTRELibLV` backs CTRELib's property nodes (the
-  `CTREPhoenix` class, and `CTRE Talon` for the Talon FX and FXS: a device's open VI, such as
-  `TalonFX_open.vi`, returns the refnum): it loads `CTRE_PhoenixTools` from
-  the add-on and reads and writes Phoenix 6 configs and status signals, using the SPARK property IDs
-  REVlib's property nodes have. It also passes on the CTRE calls whose structs hold the CAN bus name
+  `FRC_CTRELibLV` backs CTRELib's property nodes (see [CTRE property nodes](#ctre-property-nodes)):
+  it loads `CTRE_PhoenixTools` from the add-on and reads and writes Phoenix 6 configs and status
+  signals. It also passes on the CTRE calls whose structs hold the CAN bus name
   as a pointer, which a LabVIEW cluster can't: `c_ctre_phoenix6_get_signal` (for every getter VI)
   and `c_ctre_phoenix6_SetUpdateFrequencyForAll`.
 
@@ -90,11 +88,14 @@ from its Python wheels (`"wheels"` in `natives.json`): pick the release that WPI
 lists for the WPILib release, and change the wheel URLs: Systemcore's from WPILib's 2027 Python
 index, the desktop ones from [PyPI](https://pypi.org/project/phoenix6/#files). Then run
 `python scripts/ctre_spns.py`, which updates the Phoenix 6 signal numbers `FRC_CTRELibLV` uses
-(`--check` reports whether they're current), and `python scripts/check_ctre_wrappers.py` (needs
+(`--check` reports whether they're current), `python scripts/ctre_properties.py`, which regenerates
+CTRELib's property node classes from the new release (CI runs it with `--check`), and
+`python scripts/check_ctre_wrappers.py` (needs
 `pip install lvkit`), which checks every CTRELib call into CTRE's C API against the new release's
 declarations. `python scripts/ctre_test_getters.py` updates which devices each CTRELib getter belongs
 to for the tests (run it too after adding or removing a getter); then run `tests/CTRELib/Run CTRELib
-Tests.vi` (see [CONTRIBUTING](CONTRIBUTING.md#testing)) against the new release's simulation build.
+Tests.vi` and `tests/CTREProperties/Run CTRE Property Tests.vi` (see [CONTRIBUTING](CONTRIBUTING.md#testing))
+against the new release's simulation build.
 
 To release, run the **Build** workflow on `main` with **Release** checked (Actions » Build » Run
 workflow). It tags the commit `v<wpilibVersion>`, or `v<wpilibVersion>.<n>` if that WPILib version
@@ -151,8 +152,8 @@ wired to a SPARK or a Talon it also lists that vendor's own.
 - The refnums are classes of one generic type, `FRCCANDevice` ("FRC CAN Device"), which the wpilib
   add-on defines (`resource/objmgr/FRCCANDevice.rch`): `CANMotor` (`FRCCANDevice.rc`), the
   properties both vendors' motors support; `RevSpark` (REVlib's `REVSpark.rc`, parent `CANMotor`),
-  the rest of a SPARK's; and `CTREPhoenix` (every CTRE device) and `CTRE Talon` (parents
-  `CTREPhoenix` and `CANMotor`, the rest of a Talon's) in CTRELib's `CTREPhoenix.rc`. A class's own
+  the rest of a SPARK's; and CTRELib's classes (see [CTRE property nodes](#ctre-property-nodes)), of
+  which `CTRE Talon` has parents `CTREPhoenix` and `CANMotor`. A class's own
   properties name its vendor's library and functions; `CANMotor`'s use the type's,
   `FRC_CANMotorLV`.
 - LabVIEW calls a property's functions whatever class the refnum is, so `FRC_CANMotorLV` finds the
@@ -161,8 +162,8 @@ wired to a SPARK or a Talon it also lists that vendor's own.
   removes it (`CAN Motor Unregister.vi`). A refnum that isn't registered reports error 1556.
 - A Talon stays a CTRE Talon, and so a CAN Motor, through CTRELib: the Talon open VIs and the Talon
   control requests (`… SetControl.vi`) take and return a CTRE Talon refnum, and the refnum registry
-  VIs (`Phoenix6_Device_RefNumRegistrySet.vi` and `…Get.vi`) are polymorphic, with a CTREPhoenix and a
-  CTRE Talon instance: Set picks the one for the wired refnum, and Get's selector picks what it returns.
+  VIs (`Phoenix6_Device_RefNumRegistrySet.vi` and `…Get.vi`) are polymorphic, with an instance for
+  each CTRE class: Set picks the one for the wired refnum, and Get's selector picks what it returns.
   The other CTRELib VIs take any CTRE refnum, a Talon's included.
 - A property is a CAN Motor property when it means the same on both vendors and works on both
   simulators: `tests/CANMotor/Run CAN Motor Tests.vi` checks them on a simulated Talon FX and a
@@ -186,6 +187,30 @@ properties show as invalid), and saving the VI again doesn't fix them. To move s
    CAN Motor refnum where only the common properties are used. A refnum from `TalonFX_open.vi` or
    `TalonFXS_open.vi` is already a CTRE Talon; pick **CTRE Talon** on
    `Phoenix6_Device_RefNumRegistryGet.vi`'s selector to get one from the registry.
+
+## CTRE property nodes
+
+Each CTRE device's open VI returns its own class, a CTRE Talon (Talon FX and FXS), CTRE CANcoder,
+CTRE CANdi, CTRE CANdle, CTRE CANrange or CTRE Pigeon 2 refnum, whose property nodes have every
+Phoenix 6 config and status signal of the device, named, typed and documented as CTRE's Phoenix 6
+API has them:
+
+- **Configs:**`<group>`**:**`<config>`, such as *Configs:Current Limits:Stator Current Limit*: read
+  and write one config, as the device's configurator VI applies them all. A config the opened model
+  doesn't have (a Talon FXS's on a Talon FX) reports error 53.
+- **Signals:**`<signal>`, such as *Signals:Supply Voltage*, read-only, and the faults under
+  *Signals:Faults:* and *Signals:Sticky Faults:*. A property reads the latest value; the getter VIs
+  can still wait for a new one and return its timestamps. A few signals have no data until their
+  update frequency is set (their help says so), and differential ones need a differential mechanism.
+- A position its configurator sets (*Signals:Position* of a Talon or CANcoder, *Signals:Yaw* of a
+  Pigeon 2, *Signals:Quadrature Position* of a CANdi) can also be written.
+
+All of them are on their device's class, and those every device has (firmware version, licensing,
+the common faults) on `CTREPhoenix`; a Talon also has the CAN Motor properties. Commands stay VIs:
+control requests, clearing sticky faults, and applying a whole configuration.
+[`scripts/ctre_properties.py`](scripts/ctre_properties.py) generates the classes
+(`resource/objmgr/CTREPhoenix.rc`) and the shim's table of them from the pinned phoenix6 wheel; a
+property's ID is 0x10000 plus the SPN of its value, so it stays the same from one release to the next.
 
 ## Not done yet
 
