@@ -68,6 +68,7 @@ extern "C" uintptr_t LV_CTREStackCallback(void) {
 #include "FRCPropIDs.h"
 #include "CANMotorOps.h"
 #include "ctre_config_types.h"
+#include "ctre_native_props.h"
 
 static_assert(sizeof(paramInfo) / sizeof(paramInfo[0]) == kDetachedEncoderDeviceID + 1,
 		"paramInfo needs one entry per property ID up to kDetachedEncoderDeviceID");
@@ -249,6 +250,7 @@ struct CTREDevice {
 	uint32_t hash;
 	followType follow; // the last FollowerModeInfo set, since a device can't report its leader
 	char name[128]; // the device's name in the VIs' error messages, such as "talon fx (rio)"
+	uint8_t model; // the bit of its model in kCTREModels (ctre_native_props.h), or 0 if the name has none
 };
 
 // CTRE status codes: negative is an error, positive a warning
@@ -523,6 +525,13 @@ extern "C" int32 LV_CTREPhoenixOpen(const char *network, uint32_t deviceHash, co
 	strcpy(dev->network, network);
 	dev->hash = deviceHash;
 	snprintf(dev->name, sizeof dev->name, "%s", name ? name : "");
+	// The model is the name up to " (bus)". CTRE answers for a config or signal another model has (a
+	// Talon FXS's on a Talon FX) with a value, so the native properties check the model themselves.
+	const char *end = strstr(dev->name, " (");
+	size_t len = end ? static_cast<size_t>(end - dev->name) : strlen(dev->name);
+	for(size_t i = 0; i < sizeof kCTREModels / sizeof kCTREModels[0]; i++)
+		if(strlen(kCTREModels[i]) == len && strncmp(dev->name, kCTREModels[i], len) == 0)
+			dev->model = static_cast<uint8_t>(1u << i);
 	*session = reinterpret_cast<uintptr_t>(dev);
 	return mgNoErr;
 }
@@ -625,12 +634,112 @@ extern "C" int32 LV_CTRECopyString(const char *src, uint8_t *dst, intptr_t size)
 
 extern "C" int32 LV_CTREPhoenixGetAttribute(CTREDevice *hdl, int32 id, void *ptr);
 
+// CTRELib's native Phoenix 6 properties (Configs:..., Signals:...; ctre_native_props.h)
+static const CTRENativeProp *FindNative(int32 id) {
+	size_t lo = 0, hi = sizeof kCTRENativeProps / sizeof kCTRENativeProps[0];
+	while(lo < hi) {
+		size_t mid = (lo + hi) / 2;
+		if(kCTRENativeProps[mid].id < id)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	return lo < sizeof kCTRENativeProps / sizeof kCTRENativeProps[0] && kCTRENativeProps[lo].id == id
+			? &kCTRENativeProps[lo] : NULL;
+}
+
+static double FromLVNative(uint8_t type, const void *ptr) {
+	switch(type) {
+		case kNativeF64:
+		return *static_cast<const float64 *>(ptr);
+		case kNativeI32:
+		return *static_cast<const int32 *>(ptr);
+		case kNativeU32:
+		return *static_cast<const uInt32 *>(ptr);
+		default:
+		return *static_cast<const LVBoolean *>(ptr) ? 1 : 0;
+	}
+}
+
+static void ToLVNative(uint8_t type, double value, void *ptr) {
+	switch(type) {
+		case kNativeF64:
+		*static_cast<float64 *>(ptr) = value;
+		break;
+		case kNativeI32:
+		*static_cast<int32 *>(ptr) = static_cast<int32>(lround(value));
+		break;
+		case kNativeU32:
+		*static_cast<uInt32 *>(ptr) = value > 0 ? static_cast<uInt32>(llround(value)) : 0;
+		break;
+		default:
+		*static_cast<LVBoolean *>(ptr) = value != 0;
+		break;
+	}
+}
+
+// A signal phoenix6 reads from one of several SPNs, such as a closed-loop value in the units of the active
+// control: the one the device updated last
+static int32 ReadLatestSignal(const CTREDevice *dev, const CTRENativeProp &prop, double *value) {
+	const CTREApi &api = Api();
+	if(!api.loaded)
+		return fNotFound;
+	CTRESignal in[3];
+	CTRESignalValue out[3] = {};
+	for(uint8_t i = 0; i < prop.count; i++)
+		in[i] = {dev->network, dev->hash, prop.spns[i]};
+	int status = api.getSignals(prop.count, in, out, false, 0);
+	if(status < 0)
+		return CTREError(status);
+	int best = -1;
+	for(int i = 0; i < prop.count; i++)
+		if(out[i].error >= 0 && (best < 0 || out[i].swTimestampSeconds > out[best].swTimestampSeconds))
+			best = i;
+	if(best < 0)
+		return CTREError(out[0].error);
+	*value = out[best].outValue;
+	return OK;
+}
+
+static int32 GetNative(const CTREDevice *dev, const CTRENativeProp &prop, void *ptr, ConfigSnapshot *snap) {
+	if(dev->model && !(prop.devices & dev->model))
+		return mgNotSupported;
+	double value = 0;
+	int32 err;
+	if(prop.kind == kNativeConfig) {
+		int type = ConfigType(prop.spns[0]);
+		err = type == kCTRENotConfig ? mgNotSupported : ReadConfig(dev, prop.spns[0], type, &value, snap);
+	}
+	else if(prop.count > 1)
+		err = ReadLatestSignal(dev, prop, &value);
+	else
+		err = ReadSignals(dev, 1, prop.spns, &value);
+	if(err == OK)
+		ToLVNative(prop.type, value, ptr);
+	return err;
+}
+
+static int32 SetNative(const CTREDevice *dev, const CTRENativeProp &prop, const void *ptr, ConfigSnapshot *snap) {
+	if(dev->model && !(prop.devices & dev->model))
+		return mgNotSupported;
+	if(prop.kind != kNativeConfig) {
+		// a signal is read-only, unless its configurator sets it (a position): sent with override, so the
+		// same value sent again still sets it
+		return prop.setSpn ? WriteSpn(dev, prop.setSpn, FromLVNative(prop.type, ptr), snap, true) : mgNotSupported;
+	}
+	return WriteSpn(dev, prop.spns[0], FromLVNative(prop.type, ptr), snap);
+}
+
 static int32 SetAttribute(CTREDevice *hdl, int32 id, void *ptr, ConfigSnapshot *snap) {
 	int32 revErr = OK;
 
 	if(!hdl || !ptr || id < 0) {
 		DbgPrintf("failed ");
 		return mgArgErr; // need to map
+	}
+	if(id >= kCTRENativeBase) {
+		const CTRENativeProp *prop = FindNative(id);
+		return prop ? SetNative(hdl, *prop, ptr, snap) : mgNotSupported;
 	}
 
 
@@ -844,6 +953,10 @@ static int32 GetAttribute(CTREDevice *hdl, int32 id, void *ptr, ConfigSnapshot *
 	if(!hdl || !ptr || id < 0) {
 		DbgPrintf("failed ");
 		return mgArgErr; // need to map
+	}
+	if(id >= kCTRENativeBase) {
+		const CTRENativeProp *prop = FindNative(id);
+		return prop ? GetNative(hdl, *prop, ptr, snap) : mgNotSupported;
 	}
 
 	// this property directly maps to a REV property, so use the above table
