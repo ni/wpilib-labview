@@ -90,6 +90,8 @@ jobs:
         run: python scripts/check_ctre_wrappers.py
       - name: Check the tests' getter list
         run: python scripts/ctre_test_getters.py --check
+      - name: Check CTRELib's property node classes
+        run: python scripts/ctre_properties.py --check
       - name: Check REVlib's calls into REV
         run: python scripts/rev_wrappers.py --check
 
