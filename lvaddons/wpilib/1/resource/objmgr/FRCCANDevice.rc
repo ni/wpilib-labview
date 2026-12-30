@@ -41,7 +41,7 @@ attribute:  MotorBusVoltage
 attribute:  MotorAppliedOutput
     "Power:Applied Output"
 	fS  readonly	29	  204
-	"Motor Applied Output: The equivalent DC volts being applied to the motor."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+	"Motor Applied Output: The duty cycle applied to the motor, from -1 (full reverse) to 1 (full forward)."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
 
 attribute:  FollowerModeInfo	
     "Follow"
@@ -66,12 +66,12 @@ attribute:  PIDF_2
 attribute:  EncoderPositionValue	
     "Sensor:Encoder:Position"
 	fS	readwrite	29	  217
-	"Encoder Position Value: Most recent position for the internal encoder."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+	"Encoder Position Value: Most recent position for the internal encoder, in rotations (times a SPARK's position conversion factor; after a Talon's sensor to mechanism ratio)."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
 
 attribute:  EncoderVelocityValue	
     "Sensor:Encoder:Velocity"
 	fS	readonly	29	  218
-	"Encoder Velocity Value: Most recently calculated velocity for the internal encoder."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+	"Encoder Velocity Value: Most recently calculated velocity for the internal encoder, in RPM (times a SPARK's velocity conversion factor; after a Talon's sensor to mechanism ratio)."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
 
 attribute:  LimitSwitchFwdPolarity	
     "Sensor:Limit Switch:Forward Polarity"
@@ -85,7 +85,7 @@ attribute:  HardLimitFwdEn
 
 attribute:  LimitSwitchFwdValue	
     "Sensor:Limit Switch:Forward Limit Reached"
-	bool	readwrite	29	  219
+	bool	readonly	29	  219
 	"Hard Limit Fwd Value: Indicates whether the forward limit was reached."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
 
 attribute:  LimitSwitchRevPolarity	
@@ -100,7 +100,7 @@ attribute:  HardLimitRevEn
 
 attribute:  LimitSwitchRevValue	
     "Sensor:Limit Switch:Reverse Limit Reached"
-	bool	readwrite	29	  21A
+	bool	readonly	29	  21A
 	"Hard Limit Rev Value: Indicates whether the reverse limit was reached."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
 
 attribute:  SoftLimitFwdEn	

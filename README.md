@@ -166,7 +166,9 @@ wired to a SPARK or a Talon it also lists that vendor's own.
   The other CTRELib VIs take any CTRE refnum, a Talon's included.
 - A property is a CAN Motor property when it means the same on both vendors and works on both
   simulators: `tests/CANMotor/Run CAN Motor Tests.vi` checks them on a simulated Talon FX and a
-  simulated SPARK through a CAN Motor refnum. Another vendor's motor joins by defining its class with
+  simulated SPARK through a CAN Motor refnum. Where the vendors' units differ, the adapter converts to
+  a SPARK's: *Sensor:Encoder:Velocity* is in RPM (a Talon reports rotations per second), and
+  *Sensor:Encoder:Position* in rotations on both. Another vendor's motor joins by defining its class with
   parent `CANMotor` in its own `.rc`, implementing those properties, and registering its sessions.
 
 Property nodes on SPARK and CTRE refnums in code saved with earlier add-ons are broken (their

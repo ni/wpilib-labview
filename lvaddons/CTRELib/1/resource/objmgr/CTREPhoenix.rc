@@ -33,6 +33,11 @@ attribute:  SmartCurrentStallLimit
 	uL	readwrite	29	  3B
 	"Smart Current Stall Limit: The smart phase current upper limit."	"REVSpark_Properties.html"	"..\..\help\REVSpark_Reference.chm"	FRC_CTRELibLV.*	LV_CTREPhoenixGetAttribute	LV_CTREPhoenixSetAttribute	@NoReset
 
+attribute:  ControlType	
+    "PID:Control Type"
+	uL	enum	{"Duty Cycle"=0, "Velocity"=1, "Voltage"=2, "Position"=3, "Current"=4, "MaxMotion Position"=5, "MaxMotion Velocity"=6}    readonly	29	  5
+	"Control Type: The control type of the Talon's active control request, as a SPARK names it. Read-only."	"REVSpark_Properties.html"	"..\..\help\REVSpark_Reference.chm"	FRC_CTRELibLV.*	LV_CTREPhoenixGetAttribute	LV_CTREPhoenixSetAttribute	@NoReset
+
 attribute:  ClosedLoopControlSensor	
     "PID:Closed Loop Control Sensor"
 	uL	enum	{"None"=0, "Main Encoder"=1, "Analog"=2, "Alt Encoder"=3, "Duty Cycle"=4, "Detached Absolute"=5, "Detached Relative"=6}    readwrite	29	  9
