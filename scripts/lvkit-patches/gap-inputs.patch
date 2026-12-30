@@ -1,0 +1,66 @@
+A fix for lvkit 0.9.1, applied by VI Review Publish after it installs lvkit (vi-review-publish.yml).
+
+A node lvkit can't translate (a gap: a property node of an add-on's class, for one) became its outputs set to
+None and a raise NotImplementedError(<reason>) that read nothing, so the Python lost the wires into it: on #53,
+Copilot read every CTRE property node's error in as unused and its error out as dropped, and a put-back write as
+not wired to the value read before. This writes the tuple of the variables wired to the node's inputs right
+before the raise, e.g. (ctre_talon_refnum, error_in), so the node's refnum, error in and written values stay in
+the Python; the raise and its message don't change.
+Reported upstream as https://github.com/pragmatest-dev/lvkit/issues/392; remove this file once a release has the fix.
+--- a/src/lvkit/codegen/gaps.py
++++ b/src/lvkit/codegen/gaps.py
+@@ -27,7 +27,7 @@ from lvkit.primitive_resolver import PrimitiveResolutionNeeded, TerminalResoluti
+ from lvkit.run_report import Problem, ProblemKind, ProblemStage
+ from lvkit.vilib_resolver import CatalogPaneMismatch, VILibResolutionNeeded
+ 
+-from .ast_utils import build_assign, to_var_name
++from .ast_utils import build_assign, parse_expr, to_var_name
+ from .errors import MissingVIError, UnknownDefault
+ from .fragment import CodeFragment
+ from .module_declarations import ModuleDeclarations
+@@ -229,11 +229,29 @@ def _outputs(node: AnyGraphNode) -> list[Terminal]:
+     return [term for term in node.terminals if term.direction == "output"]
+ 
+ 
++def _inputs(node: AnyGraphNode, ctx: CodeGenContext) -> list[str]:
++    """The variables wired to ``node``'s inputs (for a structure, its input
++    tunnels' outer side), in terminal order without repeats: what the node waits
++    for in the VI, such as an error wire."""
++    values: list[str] = []
++    for term in sorted(node.terminals, key=lambda t: t.index):
++        if term.direction != "input" or (
++            isinstance(term, TunnelTerminal) and term.boundary != "outer"
++        ):
++            continue
++        value = ctx.resolve(term.id) if ctx.is_wired(term.id) else None
++        if value is not None and value not in values:
++            values.append(value)
++    return values
++
++
+ def gap_fragment(node: AnyGraphNode, ctx: CodeGenContext, reason: str) -> CodeFragment:
+-    """What a gap node generates: its outputs bound to ``None``, then the
+-    ``raise``."""
++    """What a gap node generates: its outputs bound to ``None``, the tuple of the
++    variables wired to its inputs (so the wires into it, such as an error wire
++    that orders it, stay in the code), then the ``raise``."""
+     statements: list[ast.stmt] = []
+     bindings: dict[str, str] = {}
++    inputs = _inputs(node, ctx)
+     for term in _outputs(node):
+         name = (
+             ctx.output_tunnel_var_name(term.id, node.id)
+@@ -248,6 +266,14 @@ def gap_fragment(node: AnyGraphNode, ctx: CodeGenContext, reason: str) -> CodeFr
+         ctx.bind(term.id, var)
+         bindings[term.id] = var
+         statements.append(build_assign(var, ast.Constant(value=None)))
++    if inputs:
++        statements.append(
++            ast.Expr(
++                value=ast.Tuple(
++                    elts=[parse_expr(value) for value in inputs], ctx=ast.Load()
++                )
++            )
++        )
+     statements.append(raise_statement(reason))
+     return CodeFragment(statements=statements, bindings=bindings)

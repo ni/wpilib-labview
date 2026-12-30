@@ -51,7 +51,11 @@ functions, or panel/layout metadata. The C libraries' own declarations of the C 
 authority on their arguments: compare each Call Library node's argtypes/restype with them. The Python runs top to
 bottom, but the VI runs each node once its inputs are there, in parallel where no wire orders them, and the
 translation can leave out a wire that only orders nodes: don't report from the Python alone that a node can run
-too early or in parallel. Name it on a "Check:" line instead, so it's checked in the VI."""
+too early or in parallel. Name it on a "Check:" line instead, so it's checked in the VI. A node lvkit can't
+translate (a property node of an add-on's class, for one) is its outputs set to None, then a tuple of the
+variables wired into it (a refnum, its error in, the values it writes), then raise NotImplementedError("<what it
+is>"). The tuple is the node's inputs, and its outputs are what the node produces in the VI, not None. Don't
+report them as None, as an error cluster dropped, or as an error in that isn't used."""
 
 RULES = """Report only problems you're confident are bugs that the change introduces or keeps in code it touches,
 such as: a wire from the wrong source (a status code passed where a pointer belongs), a C call whose arguments
