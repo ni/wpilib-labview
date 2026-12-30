@@ -51,17 +51,17 @@ attribute:  FollowerModeInfo
 attribute:  PIDF_0	
     "PID:Slot 0:PIDF Gains"
 	cluster { 4, "kP" = fS, "kI" = fS, "kD"=fS, "kF"=fS } readwrite	29	  207
-	"PID Slot 0 Coefficients: kP, kI, kD, and the velocity feed-forward coefficient kF."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+	"PID Slot 0 Coefficients: kP, kI, kD, and the velocity feed-forward coefficient kF, in a SPARK's velocity-loop units: kP duty cycle per RPM of error, kI per RPM*ms, kD duty cycle*ms per RPM, kF volts per RPM (a Talon's are converted, for its duty-cycle control requests)."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
 
 attribute:  PIDF_1	
     "PID:Slot 1:PIDF Gains"
 	cluster { 4, "kP" = fS, "kI" = fS, "kD"=fS, "kF"=fS } readwrite	29	  20B
-	"PID Slot 1 Coefficients: kP, kI, kD, and the velocity feed-forward coefficient kF"	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+	"PID Slot 1 Coefficients: kP, kI, kD, and the velocity feed-forward coefficient kF, in a SPARK's velocity-loop units: kP duty cycle per RPM of error, kI per RPM*ms, kD duty cycle*ms per RPM, kF volts per RPM (a Talon's are converted, for its duty-cycle control requests)."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
 
 attribute:  PIDF_2	
     "PID:Slot 2:PIDF Gains"
 	cluster { 4, "kP" = fS, "kI" = fS, "kD"=fS, "kF"=fS } readwrite	29	  20F
-	"PID Slot 2 Coefficients: kP, kI, kD, and the velocity feed-forward coefficient kF"	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+	"PID Slot 2 Coefficients: kP, kI, kD, and the velocity feed-forward coefficient kF, in a SPARK's velocity-loop units: kP duty cycle per RPM of error, kI per RPM*ms, kD duty cycle*ms per RPM, kF volts per RPM (a Talon's are converted, for its duty-cycle control requests)."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
 
 attribute:  EncoderPositionValue	
     "Sensor:Encoder:Position"

@@ -425,6 +425,15 @@ static void ToLV(c_REVLib_ParameterType type, double value, void *ptr) {
 // "Closed Loop Control Sensor": only "Main Encoder" (1) has a Phoenix equivalent, the rotor sensor (0)
 static const double kLVMainEncoder = 1, kPhoenixRotorSensor = 0;
 
+// CAN Motor's PIDF gains are a SPARK's, in its velocity-loop units: duty cycle per RPM of error (kP), per
+// RPM·ms (kI), duty cycle·ms per RPM (kD), and volts per RPM (kF). A Talon's, for its duty-cycle requests,
+// are duty cycle per rotation per second of error, per rotation (rps·s), duty cycle·s per rps, and duty
+// cycle per rps; its kV is a duty cycle of a nominal 12 V. A Talon gain is the SPARK's times these.
+static const float32 kTalonPerSparkP = 60;          // RPM per rps
+static const float32 kTalonPerSparkI = 60 * 1000;   // RPM·ms per rps·s
+static const float32 kTalonPerSparkD = 60.0f / 1000; // (s per ms) * (RPM per rps)
+static const float32 kTalonPerSparkF = 60.0f / 12;   // (RPM per rps) / 12 V
+
 // "Control Type" (read-only) from Phoenix's ControlModeValue: -1 for modes REV's enum has nothing like
 static int LVControlType(int mode) {
 	switch(mode) {
@@ -689,11 +698,16 @@ static int32 SetAttribute(CTREDevice *hdl, int32 id, void *ptr, ConfigSnapshot *
 			case 0x20b: // PIDF_1
 				slotOfst ++;
 			case 0x207: { // PIDF_0	-- cluster { 4, "kP" = fD, "kI" = fD, "kD"=fD, "kF"=fD }
-				PIDFType *tune = (PIDFType*)ptr;
-				all.add(SetAttribute(hdl, (c_Spark_kP_0 + slotOfst*8), &(tune->kP), snap));
-				all.add(SetAttribute(hdl, (c_Spark_kI_0 + slotOfst*8), &(tune->kI), snap));
-				all.add(SetAttribute(hdl, (c_Spark_kD_0 + slotOfst*8), &(tune->kD), snap));
-				all.add(SetAttribute(hdl, (c_Spark_kV_0 + slotOfst*8), &(tune->kF), snap));
+				// in a SPARK's velocity-loop units (the CAN Motor property's): converted to the Talon's
+				PIDFType tune = *(PIDFType*)ptr;
+				tune.kP *= kTalonPerSparkP;
+				tune.kI *= kTalonPerSparkI;
+				tune.kD *= kTalonPerSparkD;
+				tune.kF *= kTalonPerSparkF;
+				all.add(SetAttribute(hdl, (c_Spark_kP_0 + slotOfst*8), &(tune.kP), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kI_0 + slotOfst*8), &(tune.kI), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kD_0 + slotOfst*8), &(tune.kD), snap));
+				all.add(SetAttribute(hdl, (c_Spark_kV_0 + slotOfst*8), &(tune.kF), snap));
 				revErr = all.result();
 			}
 			break;
@@ -918,6 +932,11 @@ static int32 GetAttribute(CTREDevice *hdl, int32 id, void *ptr, ConfigSnapshot *
 			all.add(GetAttribute(hdl, (c_Spark_kI_0 + slotOfst*8), &(tune->kI), snap));
 			all.add(GetAttribute(hdl, (c_Spark_kD_0 + slotOfst*8), &(tune->kD), snap));
 			all.add(GetAttribute(hdl, (c_Spark_kV_0 + slotOfst*8), &(tune->kF), snap));
+			// the Talon's gains in a SPARK's velocity-loop units (the CAN Motor property's)
+			tune->kP /= kTalonPerSparkP;
+			tune->kI /= kTalonPerSparkI;
+			tune->kD /= kTalonPerSparkD;
+			tune->kF /= kTalonPerSparkF;
 			revErr = all.result();
 		}
 		break;

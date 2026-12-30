@@ -168,7 +168,10 @@ wired to a SPARK or a Talon it also lists that vendor's own.
   simulators: `tests/CANMotor/Run CAN Motor Tests.vi` checks them on a simulated Talon FX and a
   simulated SPARK through a CAN Motor refnum. Where the vendors' units differ, the adapter converts to
   a SPARK's: *Sensor:Encoder:Velocity* is in RPM (a Talon reports rotations per second), and
-  *Sensor:Encoder:Position* in rotations on both. Another vendor's motor joins by defining its class with
+  *Sensor:Encoder:Position* in rotations on both. The PIDF gains are a SPARK's for a velocity loop
+  (kP duty cycle per RPM of error, kI per RPM·ms, kD duty cycle·ms per RPM, kF volts per RPM); a
+  Talon's are converted for its duty-cycle control requests, since a slot's gains have the units of
+  whichever request uses them. Another vendor's motor joins by defining its class with
   parent `CANMotor` in its own `.rc`, implementing those properties, and registering its sessions.
 
 Property nodes on SPARK and CTRE refnums in code saved with earlier add-ons are broken (their
