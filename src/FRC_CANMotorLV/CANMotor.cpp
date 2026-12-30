@@ -5,6 +5,7 @@
  * close VI unregisters it.
  */
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 
 #include "CANMotorOps.h"
@@ -14,13 +15,18 @@ namespace {
 // LabVIEW's "Refnum is not valid" error: the session isn't a registered motor
 const int32 kNotAMotor = 1556;
 
-std::mutex lock;
+// Property calls hold it shared for the whole vendor call, and (un)registering exclusively, so a close
+// on another thread waits for the calls in progress before the vendor frees the session
+std::shared_mutex lock;
 std::unordered_map<uintptr_t, const CANMotorOps *> motors;
 
-const CANMotorOps *Find(uintptr_t session) {
-	std::lock_guard<std::mutex> guard(lock);
+int32 Call(uintptr_t session, int32 id, void *value, bool set) {
+	std::shared_lock<std::shared_mutex> guard(lock);
 	auto motor = motors.find(session);
-	return motor == motors.end() ? nullptr : motor->second;
+	if(motor == motors.end())
+		return kNotAMotor;
+	CANMotorAttributeFn fn = set ? motor->second->set : motor->second->get;
+	return fn(reinterpret_cast<void *>(session), id, value);
 }
 
 } // namespace
@@ -30,23 +36,21 @@ extern "C" int32 LV_CANMotorRegister(uintptr_t session, uintptr_t motorOps) {
 	const CANMotorOps *ops = reinterpret_cast<const CANMotorOps *>(motorOps);
 	if(!session || !ops || !ops->get || !ops->set)
 		return mgArgErr;
-	std::lock_guard<std::mutex> guard(lock);
+	std::unique_lock<std::shared_mutex> guard(lock);
 	motors[session] = ops;
 	return mgNoErr;
 }
 
 extern "C" int32 LV_CANMotorUnregister(uintptr_t session) {
-	std::lock_guard<std::mutex> guard(lock);
+	std::unique_lock<std::shared_mutex> guard(lock);
 	motors.erase(session);
 	return mgNoErr;
 }
 
 extern "C" int32 LV_CANMotorGetAttribute(uintptr_t session, int32 id, void *value) {
-	const CANMotorOps *ops = Find(session);
-	return ops ? ops->get(reinterpret_cast<void *>(session), id, value) : kNotAMotor;
+	return Call(session, id, value, false);
 }
 
 extern "C" int32 LV_CANMotorSetAttribute(uintptr_t session, int32 id, void *value) {
-	const CANMotorOps *ops = Find(session);
-	return ops ? ops->set(reinterpret_cast<void *>(session), id, value) : kNotAMotor;
+	return Call(session, id, value, true);
 }

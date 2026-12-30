@@ -975,8 +975,9 @@ static int32 GetAttribute(CTREDevice *hdl, int32 id, void *ptr, ConfigSnapshot *
 		break;
 
 		case 0x218: // EncoderVelocityValue
-		 		// 1785 signal or 1789 or maybe 1846
+			// in RPM, as a SPARK reports it (the CAN Motor property's unit); Phoenix 6 reports rotations per second
 			revErr = ReadFloat(hdl, PRO_POS_AND_VEL_VELOCITY, ptr);
+			*(float32*)ptr *= 60;
 		break;
 
 		case 0x22B: // DutyCyclePositionValue
