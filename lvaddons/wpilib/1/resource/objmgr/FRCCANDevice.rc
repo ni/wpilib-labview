@@ -96,7 +96,7 @@ attribute:  LimitSwitchRevPolarity
 attribute:  HardLimitRevEn	
     "Sensor:Limit Switch:Reverse Enable"
 	uL    enum {"Move"=0, "Stop"=1, "Set Sensor"=2, "Stop & Set Sensor"=3}    readwrite	29	  35
-	"Soft Limit Rev En: Sets whether the soft reverse limit is enabled."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
+		"Hard Limit Rev En: The reverse limit switch mode. Sets the behavior for when the limit switch is triggered."	"REVmotor controller_Properties.html"	"..\..\help\REVmotor controller_Reference.chm"
 
 attribute:  LimitSwitchRevValue	
     "Sensor:Limit Switch:Reverse Limit Reached"
