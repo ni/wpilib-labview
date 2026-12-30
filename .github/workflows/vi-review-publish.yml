@@ -101,15 +101,7 @@ jobs:
 
       - name: Install lvkit
         if: steps.pr.outputs.pr
-        run: |
-          python -m pip install "lvkit==$LVKIT_VERSION"
-          # With the fixes it doesn't have yet (scripts/lvkit-patches; each says what and where it's reported).
-          # One that no longer applies, to a new lvkit or one with the fix, fails here: remove or update it.
-          site="$(python -c 'import lvkit, pathlib; print(pathlib.Path(lvkit.__file__).parent.parent)')"
-          for fix in scripts/lvkit-patches/*.patch; do
-            [ -e "$fix" ] || continue
-            patch -p2 --forward --batch -d "$site" -i "$PWD/$fix"
-          done
+        run: sh scripts/install-lvkit.sh
 
       # Its commits' reviews, so only new commits are reviewed
       - name: Get the pull request's last review
@@ -186,9 +178,10 @@ jobs:
         with:
           python-version: '3.13'
 
+      # lvkit with the same fixes as Report's: Copilot reads its Python
       - name: Install lvkit and Copilot CLI
         run: |
-          python -m pip install "lvkit==$LVKIT_VERSION"
+          sh scripts/install-lvkit.sh
           npm install -g "@github/copilot@$COPILOT_CLI_VERSION"
 
       - name: Get the pull request's description
