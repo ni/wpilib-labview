@@ -140,6 +140,9 @@ Notes:
   (`CTRE_PhoenixTools_Sim`) under that name, with the device simulation libraries it loads, as
   CTRE's Python package uses on a desktop. Those need glibc 2.38 or later on Linux (Ubuntu 24.04, for
   one) and macOS 15 or later.
+- A CTRE device's open VI takes the name of its CAN bus. Left empty (the default), Phoenix 6 uses
+  the system's default bus, `can_s2` on Systemcore. Systemcore's CAN ports are `can_s0` to `can_s4`,
+  a CANivore is named by its name or serial number, and `*` selects any CANivore.
 
 ## CAN Motor property nodes
 
